@@ -252,7 +252,7 @@ void main() {
     });
 
     testWidgets('K1 + K3 + K6: Detail-Screen zeigt alle 7 Faktoren ohne Studien und schützt alle Zahlen', (t) async {
-      t.view.physicalSize = const Size(390, 2200);
+      t.view.physicalSize = const Size(390, 2800);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       TaktStripe.fraction.value = 0.5;
@@ -277,7 +277,11 @@ void main() {
       expect(find.byKey(const ValueKey('takt-body-age-pace-card')), findsOneWidget);
       expect(find.text('Alterungstempo'), findsOneWidget);
       expect(find.text('Faktoren (letzte 30 Tage)'), findsOneWidget);
-      expect(find.text('Ruhepuls'), findsOneWidget);
+      final rhrInFactors = find.descendant(
+        of: find.byKey(const ValueKey('takt-body-age-factor-resting_hr')),
+        matching: find.text('Ruhepuls'),
+      );
+      expect(rhrInFactors, findsOneWidget);
       expect(find.text('Schlafdauer'), findsOneWidget);
       expect(find.text('Krafttraining'), findsOneWidget);
 
@@ -289,7 +293,7 @@ void main() {
 
       // Kein Aufklappen, keine Studien in der Ansicht: Zitate und Umrechnung
       // stehen nur im Studienbildschirm (Gerätetest 0.5.1).
-      await t.tap(find.text('Ruhepuls'));
+      await t.tap(rhrInFactors);
       await t.pump();
       expect(find.textContaining('Jensen'), findsNothing);
       expect(find.textContaining('Studie:'), findsNothing);
@@ -343,7 +347,7 @@ void main() {
     });
 
     testWidgets('7 Tage: Dropdown zeigt die letzten sieben Tage neben den 30 Tagen', (t) async {
-      t.view.physicalSize = const Size(390, 2600);
+      t.view.physicalSize = const Size(390, 3200);
       t.view.devicePixelRatio = 1;
       addTearDown(t.view.reset);
       final base = BodyAgeCalculator.calculate(

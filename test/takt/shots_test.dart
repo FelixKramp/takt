@@ -7,8 +7,10 @@ import 'package:openstrap_edge/takt/look.dart';
 import 'package:openstrap_edge/takt/battery/battery.dart';
 import 'package:openstrap_edge/takt/battery/battery_detail.dart';
 import 'package:openstrap_edge/takt/battery/battery_week.dart';
+import 'package:openstrap_edge/takt/claude/claude_report.dart' show ReportDay;
 import 'package:openstrap_edge/takt/health/body_age.dart';
 import 'package:openstrap_edge/takt/health/body_age_view.dart';
+import 'package:openstrap_edge/takt/health/week_overview.dart';
 import 'package:openstrap_edge/takt/journal/journal_config.dart';
 import 'package:openstrap_edge/takt/journal/journal_tab.dart';
 import 'package:openstrap_edge/takt/journal/morning_sheet.dart';
@@ -347,5 +349,67 @@ void main() {
       ),
       'readme_journal',
     );
+  });
+
+  testWidgets('Feature 19: Wochenüberblick im Körperalter-Screen (hell & dunkel)', (t) async {
+    t.view.physicalSize = const Size(780, 4400);
+    t.view.devicePixelRatio = 2;
+    addTearDown(t.view.reset);
+
+    final base = BodyAgeCalculator.calculate(
+      realAge: 28,
+      dataDays: 28,
+      avgSleepHours: 7.4,
+      avgSri: 80,
+      avgRhr: 55,
+      avgSteps: 8900,
+      moderateMinPerWeek: 175,
+      intensiveMinPerWeek: 50,
+      strengthMinPerWeek: 45,
+      prevWeekDelta: -0.3,
+    );
+    final week = BodyAgeCalculator.calculate(
+      realAge: 28,
+      dataDays: 7,
+      avgSleepHours: 7.8,
+      avgSri: 84,
+      avgRhr: 52,
+      avgSteps: 7600,
+      moderateMinPerWeek: 195,
+      intensiveMinPerWeek: 60,
+      strengthMinPerWeek: 35,
+    );
+    final snap = base.withRecent(week);
+    final weeks = computeWeekOverview(
+      const [
+        ReportDay('2026-11-24', values: {'strain': 11.4, 'tst_min': 435, 'rhr': 56, 'rmssd': 61, 'steps': 9200}),
+        ReportDay('2026-12-02', values: {'strain': 13.8, 'tst_min': 450, 'rhr': 55, 'rmssd': 63, 'steps': 9600}),
+        ReportDay('2026-12-09', values: {'strain': 12.1, 'tst_min': 442, 'rhr': 54, 'rmssd': 64, 'steps': 9100}),
+        ReportDay('2026-12-14', values: {'strain': 10.6, 'tst_min': 472, 'rhr': 52, 'rmssd': 74, 'steps': 7400}),
+      ],
+      now: DateTime(2026, 12, 16, 12, 0),
+      runningDay: '2026-12-16',
+      basisModeDates: const {'2026-12-14'},
+    );
+
+    await t.pumpWidget(app(TaktLook(
+      child: TaktBodyAgeDetail(snapshot: snap, initialWeeks: weeks),
+    )));
+    await t.pumpAndSettle();
+    await shot(t, find.byType(RepaintBoundary).first, 'body_age_overview_light');
+
+    await t.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.dark),
+      locale: const Locale('de'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: RepaintBoundary(
+        child: TaktLook(
+          child: TaktBodyAgeDetail(snapshot: snap, initialWeeks: weeks),
+        ),
+      ),
+    ));
+    await t.pumpAndSettle();
+    await shot(t, find.byType(RepaintBoundary).first, 'body_age_overview_dark');
   });
 }

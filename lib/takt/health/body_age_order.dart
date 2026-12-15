@@ -12,6 +12,8 @@ import '../takt_text.dart';
 enum BodyAgeSection {
   pace,
   recent,
+  radar,
+  weeks,
   history,
   tips,
   factors,
@@ -20,10 +22,24 @@ enum BodyAgeSection {
 
 const List<BodyAgeSection> kDefaultBodyAgeOrder = BodyAgeSection.values;
 
+/// Ergänzt fehlende Abschnitte aus [kDefaultBodyAgeOrder]. Steht [method]
+/// bereits in [order], landen neu dazugekommene Abschnitte davor statt danach
+/// (Feature 19, WO8).
 List<BodyAgeSection> normalizeBodyAgeOrder(List<BodyAgeSection> order) {
   final out = <BodyAgeSection>[];
-  for (final s in [...order, ...kDefaultBodyAgeOrder]) {
+  for (final s in order) {
     if (!out.contains(s)) out.add(s);
+  }
+  final missing = <BodyAgeSection>[
+    for (final s in kDefaultBodyAgeOrder)
+      if (!out.contains(s)) s,
+  ];
+  if (missing.isEmpty) return out;
+  final methodIdx = out.indexOf(BodyAgeSection.method);
+  if (methodIdx >= 0) {
+    out.insertAll(methodIdx, missing);
+  } else {
+    out.addAll(missing);
   }
   return out;
 }
@@ -86,6 +102,8 @@ class BodyAgeOrder {
 String bodyAgeSectionLabel(BodyAgeSection s, bool de) => switch (s) {
       BodyAgeSection.pace => de ? 'Alterungstempo' : 'Pace of aging',
       BodyAgeSection.recent => de ? 'Letzte 7 Tage' : 'Last 7 days',
+      BodyAgeSection.radar => de ? 'Faktoren-Radar' : 'Factor radar',
+      BodyAgeSection.weeks => de ? 'Vier Wochen' : 'Four weeks',
       BodyAgeSection.history => de ? 'Verlauf' : 'Progress',
       BodyAgeSection.tips => de ? 'Empfehlungen' : 'Recommendations',
       BodyAgeSection.factors => de ? 'Faktoren (30 Tage)' : 'Factors (30 days)',

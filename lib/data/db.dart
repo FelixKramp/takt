@@ -5179,6 +5179,37 @@ class LocalDb {
     return rows.isNotEmpty;
   }
 
+  /// TAKT (Feature 19): Local `yyyy-MM-dd` dates within [fromSec, toSec] that
+  /// contain standard BLE HRS (`0x2A37`) HR-only rows written by
+  /// [commitStandardHrBatch]. Groups by 15-minute buckets in SQLite (safe for
+  /// half- and quarter-hour timezones) and formats local dates in Dart so
+  /// timezone handling matches [reportDate].
+  static Future<Set<String>> standardHrDatesInRange(
+    int fromSec,
+    int toSec, {
+    String deviceId = kPrimaryDeviceId,
+  }) async {
+    if (toSec < fromSec) return const {};
+    final db = await instance;
+    final rows = await db.rawQuery(
+      'SELECT DISTINCT (ts_ms / 900000) * 900000 AS bucket_ms '
+      'FROM decoded_onehz '
+      'WHERE device_id = ? AND ts_ms >= ? AND ts_ms <= ? '
+      'AND counter = 0 AND hr > 0 AND ax IS NULL AND source IS NULL',
+      [deviceId, fromSec * 1000, toSec * 1000 + 999],
+    );
+    final out = <String>{};
+    for (final row in rows) {
+      final ms = (row['bucket_ms'] as num?)?.toInt();
+      if (ms == null) continue;
+      final d = DateTime.fromMillisecondsSinceEpoch(ms);
+      final mm = d.month.toString().padLeft(2, '0');
+      final dd = d.day.toString().padLeft(2, '0');
+      out.add('${d.year}-$mm-$dd');
+    }
+    return out;
+  }
+
   static Future<int> _commitStandardHrBatchLocked(
     List<Sample> samples, {
     required String deviceFamily,

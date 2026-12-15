@@ -10,17 +10,21 @@ import '../../l10n/decimal_text.dart' show displayFixed;
 import '../../ui2/charts.dart' show AxisSpec;
 import '../../ui2/grammar.dart' show ChartFrame, Pressable, Section, Surface;
 import '../../ui2/profile/profile.dart' show openProfile;
-import '../../ui2/screens/home_screen.dart' show go, pad;
+import '../../ui2/screens/home_screen.dart' show go, pad, repoOf;
 import '../../ui2/theme.dart';
 import '../claude/claude_screen.dart' show TaktClaudeScreen;
 import '../detail/value_card.dart';
 import '../header.dart';
 import '../look.dart';
+import '../now.dart';
 import '../pult_tokens.dart';
 import '../stripe/stripe.dart';
 import '../takt_text.dart';
 import 'body_age.dart';
 import 'body_age_order.dart';
+import 'body_age_radar.dart';
+import 'body_age_weeks.dart';
+import 'week_overview.dart';
 
 String formatSignedYears(double years, bool de, {bool short = false}) {
   final absVal = years.abs();
@@ -312,23 +316,103 @@ class TaktBodyAgeCard extends StatelessWidget {
 
 
 /// Detailansicht des Körperalters mit allen sieben Faktoren (K2) und
-/// aufklappbarer Studien-Herleitung je Faktor (K3).
+/// aufklappbarer Studien-Herleitung je Faktor (K3) sowie Wochenüberblick
+/// (Feature 19: Faktoren-Radar und Vier Wochen).
 class TaktBodyAgeDetail extends StatefulWidget {
-  const TaktBodyAgeDetail({super.key, required this.snapshot});
+  const TaktBodyAgeDetail({
+    super.key,
+    required this.snapshot,
+    this.initialWeeks,
+    this.weekLoader,
+  });
 
   final BodyAgeSnapshot snapshot;
+
+  /// Vorab geladene 4-Wochen-Daten (Tests & Bildschirmfotos).
+  final WeekOverview? initialWeeks;
+
+  /// Optionaler asynchroner Loader für „Vier Wochen“ (Standard: Repository).
+  final Future<WeekOverview> Function()? weekLoader;
 
   @override
   State<TaktBodyAgeDetail> createState() => _TaktBodyAgeDetailState();
 }
 
 class _TaktBodyAgeDetailState extends State<TaktBodyAgeDetail> {
+  WeekOverview? _weeks;
+  bool _weeksLoading = false;
+  bool _hasWeeksSource = false;
+  bool _weeksStarted = false;
+  final Set<String> _openFactors = {};
+  final Map<String, GlobalKey> _factorKeys = {};
+
+  @override
+  void initState() {
+    super.initState();
+    _weeks = widget.initialWeeks;
+    if (_weeks != null) _hasWeeksSource = true;
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_weeksStarted || _weeks != null) return;
+    _weeksStarted = true;
+    _startWeeksLoad();
+  }
+
+  void _startWeeksLoad() {
+    Future<WeekOverview> Function()? loader = widget.weekLoader;
+    if (loader == null) {
+      try {
+        final repo = repoOf(context);
+        if (repo == null) return;
+        final now = taktNow();
+        loader = () => loadWeekOverview(repo, now: now);
+      } catch (_) {
+        // Isolierte Tests ohne AppState-Provider: kein Loader, kein Fehler.
+        return;
+      }
+    }
+    _hasWeeksSource = true;
+    _weeksLoading = true;
+    Future<WeekOverview>.sync(loader).then((loaded) {
+      if (!mounted) return;
+      setState(() {
+        _weeks = loaded;
+        _weeksLoading = false;
+      });
+    }).catchError((_) {
+      if (!mounted) return;
+      setState(() {
+        _weeksLoading = false;
+      });
+    });
+  }
+
+  void _focusFactor(String factorKey) {
+    if (BodyAgeOrder.hidden.value.contains(BodyAgeSection.factors)) return;
+    setState(() => _openFactors.add(factorKey));
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final ctx = _factorKeys[factorKey]?.currentContext;
+      if (ctx == null) return;
+      Scrollable.ensureVisible(
+        ctx,
+        duration: motion(context, Motion.base),
+        alignment: 0.15,
+        curve: Curves.easeOutCubic,
+      );
+    });
+  }
+
   @override
   Widget build(BuildContext c) {
     final p = P.of(c);
     final de = Localizations.localeOf(c).languageCode == 'de';
     final s = widget.snapshot;
     final t = TaktText.of(c);
+    final radar = computeRadar(s);
 
     final refAgeStr = s.exactAge != null ? displayFixed(s.exactAge!, 1) : '${s.realAge}';
     final subLines = <String>[
@@ -503,6 +587,24 @@ class _TaktBodyAgeDetailState extends State<TaktBodyAgeDetail> {
                                 ),
                               ],
                             ],
+                          BodyAgeSection.radar => [
+                              if (radar != null) ...[
+                                const SizedBox(height: S.x3),
+                                TaktBodyAgeRadarCard(
+                                  data: radar,
+                                  onSelectFactor: _focusFactor,
+                                ),
+                              ],
+                            ],
+                          BodyAgeSection.weeks => [
+                              if (_hasWeeksSource) ...[
+                                const SizedBox(height: S.x3),
+                                TaktFourWeeksCard(
+                                  overview: _weeks,
+                                  loading: _weeksLoading,
+                                ),
+                              ],
+                            ],
                           BodyAgeSection.history => [
                               if (s.ready) ...[
                                 const SizedBox(height: S.x3),
@@ -525,11 +627,25 @@ class _TaktBodyAgeDetailState extends State<TaktBodyAgeDetail> {
                                     children: [
                                       for (var i = 0; i < s.factors.length; i++) ...[
                                         if (i > 0) Divider(color: p.line, height: 1),
-                                        _FactorRow(
-                                          factor: s.factors[i],
-                                          de: de,
-                                          showYears: s.ready,
-                                          recent: s.recent[s.factors[i].key],
+                                        KeyedSubtree(
+                                          key: _factorKeys.putIfAbsent(
+                                            s.factors[i].key,
+                                            GlobalKey.new,
+                                          ),
+                                          child: _FactorRow(
+                                            factor: s.factors[i],
+                                            de: de,
+                                            showYears: s.ready,
+                                            recent: s.recent[s.factors[i].key],
+                                            expanded: _openFactors
+                                                .contains(s.factors[i].key),
+                                            onToggle: () => setState(() {
+                                              final k = s.factors[i].key;
+                                              if (!_openFactors.remove(k)) {
+                                                _openFactors.add(k);
+                                              }
+                                            }),
+                                          ),
                                         ),
                                       ],
                                     ],
@@ -744,6 +860,8 @@ class _FactorRow extends StatefulWidget {
     required this.de,
     required this.showYears,
     this.recent,
+    this.expanded,
+    this.onToggle,
   });
 
   final BodyAgeFactor factor;
@@ -756,12 +874,25 @@ class _FactorRow extends StatefulWidget {
   /// zweiter Punkt auf demselben Balken, ohne Aufklappen.
   final BodyAgeFactor? recent;
 
+  /// Optional von außen gesteuerter Aufklapp-Zustand (z. B. Tipp im Radar).
+  final bool? expanded;
+  final VoidCallback? onToggle;
+
   @override
   State<_FactorRow> createState() => _FactorRowState();
 }
 
 class _FactorRowState extends State<_FactorRow> {
-  bool _open = false;
+  bool _localOpen = false;
+  bool get _open => widget.expanded ?? _localOpen;
+
+  void _toggle() {
+    if (widget.onToggle != null) {
+      widget.onToggle!();
+    } else {
+      setState(() => _localOpen = !_localOpen);
+    }
+  }
 
   @override
   Widget build(BuildContext c) {
@@ -791,7 +922,7 @@ class _FactorRowState extends State<_FactorRow> {
           GestureDetector(
             key: ValueKey('takt-body-age-toggle-${factor.key}'),
             behavior: HitTestBehavior.opaque,
-            onTap: r == null ? null : () => setState(() => _open = !_open),
+            onTap: r == null ? null : _toggle,
             child: Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
