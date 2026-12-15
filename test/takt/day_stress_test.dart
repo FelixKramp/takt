@@ -300,12 +300,31 @@ void main() {
       expect(res.hasData, isTrue);
       expect(res.activityMin, equals(20));
       for (final s in res.samples.where((s) => s.isActivity)) {
-        expect(s.score, 3.0, reason: 'Puls 150 bei Ruhe 50 ist voller Körperstress');
+        expect(s.score, greaterThan(2.6), reason: 'Puls 150 bei Ruhe 50 ist sehr hoher Körperstress');
         expect(s.activityName, equals('Running'));
       }
       // Peak stress must NOT be 2.5 from the workout
       expect(res.peakStress, isNotNull);
       expect(res.peakStress!, lessThan(1.5));
+    });
+
+    test('smooth saturation: everyday elevated HR (rhr + 52) does not flat-top at 3.0', () {
+      final nowSec = (1700000000 ~/ 300) * 300;
+      final hrCurve = <Map<String, dynamic>>[
+        for (var i = 0; i < 4; i++) ...[
+          {'t': nowSec + i * 300, 'v': 102},
+          {'t': nowSec + i * 300 + 30, 'v': 102},
+        ],
+      ];
+      final res = DayStressCalculator.compute(
+        date: '2026-11-11',
+        hrCurve: hrCurve,
+        restingHr: 50.0,
+        maxHr: 190.0,
+      );
+      expect(res.peakStress, isNotNull);
+      expect(res.peakStress!, greaterThan(2.0));
+      expect(res.peakStress!, lessThan(2.5));
     });
 
     // G14: Sportgrenze bei 75 % HRR gegen persönliche maxHr

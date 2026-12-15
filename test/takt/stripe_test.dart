@@ -114,6 +114,64 @@ void main() {
       }
     });
 
+    group('B6: Fließtext reißt nicht', () {
+      const style = TextStyle(fontSize: 10);
+      Future<RenderStripeDodge> line(WidgetTester t, String text, double x,
+          {TextAlign? align}) async {
+        TaktStripe.fraction.value = x / 400;
+        await pump(t,
+            StripeDodge(line: true, child: Text(text, style: style, textAlign: align)));
+        return t.renderObject<RenderStripeDodge>(find.byType(StripeDodge));
+      }
+
+      testWidgets('ohne Ziffern bleibt ein Absatz ganz', (t) async {
+        for (var x = 200.0; x <= 360; x += 5) {
+          final ro = await line(t, 'Erinnert dich nach langer Zeit ohne Bewegung am Tag', x);
+          expect(ro.paintedScales(), everyElement(1.0), reason: '$x');
+          expect(ro.paintedPieces(), 1, reason: '$x');
+        }
+      });
+
+      testWidgets('Ziffern abseits des Streifens, der Absatz bleibt ganz', (t) async {
+        // 16 Zeichen je Zeile. Die 45 liegt ganz links, der Streifen rechts.
+        final ro = await line(t, '45 Minuten davor und danach ohne Bewegung', 320);
+        expect(ro.paintedPieces(), 1);
+      });
+
+      testWidgets('wenig Platz rechts: der Anfang rückt zusammen, nichts wird winzig', (t) async {
+        // Zeile 1: „ab und zu 45 von", die 45 liegt auf dem Streifen, rechts
+        // bleiben 160 − 116 = 44 Punkte für 60.
+        final ro = await line(t, 'ab und zu 45 von hundert Tagen im Jahr', 310);
+        for (final r in ro.paintedDigitRects()) {
+          expect(hits(r, 310), isFalse, reason: '$r');
+        }
+        expect(ro.paintedScales().reduce((a, b) => a < b ? a : b), greaterThan(0.8));
+      });
+
+      testWidgets('Streifen überall, jede Ausrichtung: keine Ziffer darauf, alles im Platz',
+          (t) async {
+        for (final align in [TextAlign.left, TextAlign.center, TextAlign.right]) {
+          for (var x = 203.0; x <= 358; x += 2.5) {
+            final ro = await line(t, '8 von 14 Nächten, 13,2 im Mittel, 7:05 bis 2026 ms 9', x,
+                align: align);
+            final rects = ro.paintedDigitRects();
+            expect(rects, hasLength(14));
+            for (final r in rects) {
+              expect(hits(r, x), isFalse, reason: '$align $x $r');
+              expect(r.left, greaterThanOrEqualTo(199.99), reason: '$align $x');
+              expect(r.right, lessThanOrEqualTo(360.01), reason: '$align $x');
+            }
+          }
+        }
+      });
+
+      testWidgets('Komma und Doppelpunkt einer Zahl werden nicht verdeckt', (t) async {
+        // Das Komma liegt bei 40 bis 50, die Streifenmitte bei 45.
+        final ro = await line(t, 'ab 13,2 und danach noch mehr Wörter', 245);
+        expect(ro.paintedPieces(), greaterThan(1));
+      });
+    });
+
     testWidgets('B2: Querformat weicht nicht aus', (t) async {
       TaktStripe.fraction.value = 205 / 400;
       t.view.physicalSize = const Size(800, 400);

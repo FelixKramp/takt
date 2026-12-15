@@ -2,6 +2,8 @@
 // vorbei ist: Eine gespeicherte Erkennung wächst nicht mehr mit, und eine
 // spätere, längere Erkennung desselben Trainings würde verworfen. Bis dahin
 // steht es als offene Erkennung in der Liste.
+import 'dart:math' as math;
+
 import '../../models/activity_suggestion.dart';
 
 const kSettleSeconds = 30 * 60;
@@ -78,4 +80,84 @@ Future<List<ActivitySuggestion>> autoConfirmWorkouts({
     }
   }
   return left;
+}
+
+/// Phase, in der eine erkannte Aktivität noch auf ihre Belastung wartet.
+enum ActivityStrainWaitPhase {
+  /// Die 30-Minuten-Nachlaufzeit nach Trainingsende läuft noch.
+  waitingSettle,
+
+  /// Die 30 Minuten sind um, aber die Band-Daten reichen noch nicht so weit.
+  waitingSync,
+
+  /// Daten sind vollständig; es fehlt nur noch der nächste Rechenlauf.
+  calculating,
+}
+
+/// Fortschritt und Restzeit, bis eine offene Erkennung automatisch gespeichert
+/// und ihre Belastung (Strain) berechnet wird.
+class ActivityStrainWaitStatus {
+  const ActivityStrainWaitStatus({
+    required this.phase,
+    this.progress,
+    this.remainingMin,
+    this.syncing = false,
+    this.deriving = false,
+  });
+
+  final ActivityStrainWaitPhase phase;
+
+  /// 0.06…0.95 während des Wartens, null für unbestimmten Ladebalken (Sync/Rechnung).
+  final double? progress;
+
+  /// Geschätzte Restminuten bis Ablauf der 30-Minuten-Frist (1…30), oder 0.
+  final int? remainingMin;
+  final bool syncing;
+  final bool deriving;
+}
+
+/// Liefert Fortschritt und Restzeit bis zur Belastungs-Berechnung einer
+/// offenen (noch nicht bestätigten) Aktivitätserkennung.
+ActivityStrainWaitStatus activityStrainWaitStatus({
+  required int endTs,
+  required DateTime now,
+  DateTime? dataThrough,
+  bool syncing = false,
+  bool deriving = false,
+}) {
+  final settledAt = endTs + kSettleSeconds;
+  final nowSec = now.millisecondsSinceEpoch ~/ 1000;
+  if (nowSec < settledAt) {
+    final remainingSec = (settledAt - nowSec).clamp(0, kSettleSeconds);
+    final elapsed = (kSettleSeconds - remainingSec).clamp(0, kSettleSeconds);
+    final remainingMin = math.max(1, (remainingSec / 60.0).ceil());
+    final frac = (elapsed / kSettleSeconds).clamp(0.06, 0.95);
+    return ActivityStrainWaitStatus(
+      phase: ActivityStrainWaitPhase.waitingSettle,
+      progress: frac,
+      remainingMin: remainingMin,
+      syncing: syncing,
+      deriving: deriving,
+    );
+  }
+
+  final through =
+      dataThrough != null ? dataThrough.millisecondsSinceEpoch ~/ 1000 : null;
+  if (through == null || through < settledAt) {
+    return ActivityStrainWaitStatus(
+      phase: ActivityStrainWaitPhase.waitingSync,
+      progress: syncing ? null : 0.95,
+      remainingMin: 0,
+      syncing: syncing,
+      deriving: deriving,
+    );
+  }
+
+  return ActivityStrainWaitStatus(
+    phase: ActivityStrainWaitPhase.calculating,
+    progress: (syncing || deriving) ? null : 0.95,
+    remainingMin: 0,
+    syncing: syncing,
+    deriving: deriving,
+  );
 }

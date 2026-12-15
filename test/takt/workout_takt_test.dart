@@ -4,6 +4,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/l10n/app_localizations.dart';
 import 'package:openstrap_edge/models/activity_suggestion.dart';
 import 'package:openstrap_edge/takt/detail/value_card.dart';
+import 'package:openstrap_edge/takt/detail/zone_baseline.dart';
 import 'package:openstrap_edge/takt/look.dart';
 import 'package:openstrap_edge/takt/pult_tokens.dart';
 import 'package:openstrap_edge/takt/stripe/stripe.dart';
@@ -131,6 +132,53 @@ void main() {
       await pump(t, ActivitySummary(handball(), weightKg: 75));
       expect(find.byType(SubTabs), findsOneWidget);
       expect(find.text('Zone 5'), findsOneWidget);
+    });
+
+    testWidgets('Herzfrequenz-Kurve direkt in der Übersicht auch bei Gehen ohne GPS', (t) async {
+      final base = handball();
+      final walk = ActivityResult(
+        activityByName('walking')!,
+        start: base.start,
+        duration: base.duration,
+        sessionId: 'walk-1',
+        hr: base.hr,
+        zoneMinutes: base.zoneMinutes,
+        zoneLowerBpm: const [100, 120, 140, 160, 180],
+      );
+      await pump(t, ActivitySummary(walk, weightKg: 75));
+      expect(find.byKey(const ValueKey('takt-overview-hr')), findsOneWidget);
+      expect(find.byKey(const ValueKey('takt-hr-scrub')), findsOneWidget);
+    });
+
+    testWidgets('Zonen-Antippen hebt Bereich in der Herzfrequenz-Kurve hervor und schaltet wieder aus',
+        (t) async {
+      final base = handball().copyWith(
+        zoneLowerBpm: const [100, 120, 140, 160, 180],
+      );
+      await pump(t, ActivitySummary(base, weightKg: 75));
+      expect(find.byKey(const ValueKey('takt-hr-zone-highlight')), findsNothing);
+      await t.tap(find.byKey(const ValueKey('takt-zone-row-3')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('takt-hr-zone-highlight')), findsOneWidget);
+      // Nochmal antippen hebt die Auswahl wieder auf.
+      await t.tap(find.byKey(const ValueKey('takt-zone-row-3')));
+      await t.pumpAndSettle();
+      expect(find.byKey(const ValueKey('takt-hr-zone-highlight')), findsNothing);
+    });
+
+    test('computeZoneNormalRanges berechnet 25.–75. Perzentil ab 3 Trainings', () {
+      expect(computeZoneNormalRanges([[10, 20, 30, 20, 20], [10, 20, 30, 20, 20]]), isNull);
+      final r = computeZoneNormalRanges([
+        [10, 20, 30, 30, 10], // Z4 = 0.30
+        [10, 20, 40, 20, 10], // Z4 = 0.20
+        [10, 10, 30, 40, 10], // Z4 = 0.40
+        [20, 20, 40, 10, 10], // Z4 = 0.10
+      ]);
+      expect(r, isNotNull);
+      expect(r!.length, 5);
+      // Sortiert für Z4: [0.10, 0.20, 0.30, 0.40] → p25 = 0.175, p75 = 0.325.
+      expect(r[3].lo, closeTo(0.175, 0.001));
+      expect(r[3].hi, closeTo(0.325, 0.001));
     });
 
     // Prüfung 08, T4: Tag und Uhrzeit dürfen auch bei langen Namen und

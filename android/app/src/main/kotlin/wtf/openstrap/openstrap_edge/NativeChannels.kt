@@ -11,21 +11,17 @@ import android.content.ActivityNotFoundException
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.media.Ringtone
-import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
-import android.os.VibrationEffect
-import android.os.Vibrator
-import android.os.VibratorManager
 import android.provider.Settings
 import android.view.KeyEvent
 import android.view.WindowManager
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Platform channels for the app. Registered on the long-lived engine at creation time
@@ -52,15 +48,32 @@ object NativeChannels {
          */
         const val EVENT_ACTION_PREFIX = "wtf.openstrap.openstrap_edge."
 
-    private var torchOn = false
+    private val torchLock = Any()
+    private val torchStates = ConcurrentHashMap<String, Boolean>()
+    private var torchCallbackRegistered = false
+    private val torchHandler = Handler(Looper.getMainLooper())
 
-    // "Ring my phone" (find-my-phone). The ringtone must be retained so it can be
-    // stopped — without a held reference the default TYPE_RINGTONE loops until the
-    // process dies, which is why it rang until force-close (#115).
-    private const val RING_TIMEOUT_MS = 30_000L
-    private var activeRingtone: Ringtone? = null
-    private val ringHandler = Handler(Looper.getMainLooper())
-    private var ringStopRunnable: Runnable? = null
+    private fun ensureTorchCallback(app: Context) {
+        synchronized(torchLock) {
+            if (torchCallbackRegistered) return
+            try {
+                val cm = app.getSystemService(Context.CAMERA_SERVICE) as? CameraManager ?: return
+                cm.registerTorchCallback(
+                    object : CameraManager.TorchCallback() {
+                        override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
+                            torchStates[cameraId] = enabled
+                        }
+
+                        override fun onTorchModeUnavailable(cameraId: String) {
+                            torchStates[cameraId] = false
+                        }
+                    },
+                    torchHandler
+                )
+                torchCallbackRegistered = true
+            } catch (_: Exception) {}
+        }
+    }
 
     fun register(engine: FlutterEngine, context: Context) {
         val app = context.applicationContext
@@ -75,6 +88,10 @@ object NativeChannels {
         PhoneStepCounter.register(engine, app)
         // TAKT (Feature 15): Wechsel der Handy-Aktivitätserkennung.
         TaktMotion.register(engine, app)
+        // TAKT: Neigungs-Stream für die Batterie-Flüssigkeit im Heute-Ring.
+        TaktTilt.register(engine, app)
+        // TAKT: Echten Hardware-Zustand der Taschenlampe verfolgen (verhindert Desync).
+        ensureTorchCallback(app)
 
         MethodChannel(engine.dartExecutor.binaryMessenger, EDGE_TRACKING_CHANNEL)
             .setMethodCallHandler { call, result ->
@@ -217,6 +234,11 @@ object NativeChannels {
                         )
                     )
                     "perform" -> result.success(perform(app, call.argument<String>("action") ?: ""))
+                    "stop_ring" -> {
+                        TaktFindPhoneAlarm.stop(app)
+                        result.success(true)
+                    }
+                    "is_ringing" -> result.success(TaktFindPhoneAlarm.isRinging)
                     else -> result.notImplemented()
                 }
             }
@@ -361,7 +383,8 @@ object NativeChannels {
                 "media_prev" -> dispatchMediaKey(ctx, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
                 "volume_up" -> adjustVolume(ctx, AudioManager.ADJUST_RAISE)
                 "volume_down" -> adjustVolume(ctx, AudioManager.ADJUST_LOWER)
-                "ring_phone" -> ringPhone(ctx)
+                "ring_phone" -> return TaktFindPhoneAlarm.toggle(ctx)
+                "stop_ring" -> TaktFindPhoneAlarm.stop(ctx)
                 "torch" -> toggleTorch(ctx)
                 "broadcast_to_tasker" -> sendTaskerBroadcast(ctx)
                 else -> return false
@@ -529,61 +552,21 @@ object NativeChannels {
         )
     }
 
-    private fun ringPhone(ctx: Context) {
-        // Toggle: a second double-tap while it's ringing stops it early.
-        if (activeRingtone?.isPlaying == true) {
-            stopRing()
-            return
-        }
-        val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)
-            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
-        val rt = RingtoneManager.getRingtone(ctx.applicationContext, uri) ?: return
-        // Loop for the whole find-my-phone window (API 28+); older versions loop a
-        // TYPE_RINGTONE by default. Either way the timeout below guarantees it stops.
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) rt.isLooping = true
-        activeRingtone = rt
-        rt.play()
-        // Register the fail-safe stop BEFORE vibrating: vibrate() can throw and
-        // perform() swallows it, which must never leave the ring without a
-        // scheduled stop (that was the original ring-forever failure mode).
-        ringStopRunnable?.let { ringHandler.removeCallbacks(it) }
-        val stop = Runnable { stopRing() }
-        ringStopRunnable = stop
-        ringHandler.postDelayed(stop, RING_TIMEOUT_MS)
-        vibrate(ctx)
-    }
-
-    private fun stopRing() {
-        ringStopRunnable?.let { ringHandler.removeCallbacks(it) }
-        ringStopRunnable = null
-        activeRingtone?.let { if (it.isPlaying) it.stop() }
-        activeRingtone = null
-    }
-
     // Torch via CameraManager.setTorchMode — no CAMERA permission required (API 23+).
     private fun toggleTorch(ctx: Context) {
+        ensureTorchCallback(ctx.applicationContext)
         val cm = ctx.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-        val camId = cm.cameraIdList.firstOrNull {
+        val flashCams = cm.cameraIdList.filter {
             cm.getCameraCharacteristics(it)
                 .get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        } ?: return
-        val desired = !torchOn
+        }
+        val camId = flashCams.firstOrNull {
+            cm.getCameraCharacteristics(it)
+                .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_BACK
+        } ?: flashCams.firstOrNull() ?: return
+        val desired = !(torchStates[camId] == true)
         cm.setTorchMode(camId, desired)
-        torchOn = desired
-    }
-
-    @Suppress("DEPRECATION")
-    private fun vibrate(ctx: Context) {
-        val vibrator: Vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            (ctx.getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as VibratorManager).defaultVibrator
-        } else {
-            ctx.getSystemService(Context.VIBRATOR_SERVICE) as Vibrator
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            vibrator.vibrate(VibrationEffect.createOneShot(500, VibrationEffect.DEFAULT_AMPLITUDE))
-        } else {
-            vibrator.vibrate(500)
-        }
+        torchStates[camId] = desired
     }
 
     /** Send a broadcast intent so Tasker (or any automation app) can subscribe

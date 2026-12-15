@@ -48,6 +48,17 @@ void main() {
       expect(recoveryStateOf(wakeSec: wake, dataEdgeSec: wake + 3600),
           RecoveryState.finalReady);
     });
+
+    test('manual or confirmed sleep at the data edge is final immediately', () {
+      expect(
+          recoveryStateOf(
+              wakeSec: wake, dataEdgeSec: wake, userConfirmed: true),
+          RecoveryState.finalReady);
+      expect(
+          overnightSettled(
+              sleepOffsetSec: wake, dataEdgeSec: wake, userConfirmed: true),
+          isTrue);
+    });
   });
 
   group('pin guards (reported case replay)', () {
@@ -201,6 +212,39 @@ void main() {
       expect((await LocalDb.noteHeadlineShown(day, 28))?['from'], 2);
       // A new day starts clean.
       expect(await LocalDb.noteHeadlineShown('2026-10-09', 50), isNull);
+    });
+
+    test('refreshComputeFreshness marks manual today sleep final at edge',
+        () async {
+      final today = todayLabel();
+      final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      await LocalDb.putDayResult(
+        dayId: today,
+        algoVersion: kAlgoVersion,
+        payloadJson: jsonEncode({
+          'sleep_source': 'manual',
+          'data_edge_sec': nowSec,
+          'scalars': {'readiness': 81.0, 'rmssd': 64.0, 'rhr': 52.0},
+          'sleep': {
+            'window': {
+              'value': {'onset_ms': (nowSec - 7 * 3600) * 1000, 'offset_ms': nowSec * 1000},
+            },
+            'accounting': {
+              'value': {'tst_sec': 7 * 3600},
+            },
+          },
+        }),
+        windowJson: jsonEncode({
+          'onset_ms': (nowSec - 7 * 3600) * 1000,
+          'offset_ms': nowSec * 1000,
+        }),
+      );
+      await LocalDb.refreshComputeFreshness();
+      final row = await LocalDb.computeFreshness('today');
+      final fresh = jsonDecode(row!['payload_json'] as String) as Map<String, dynamic>;
+      expect(fresh['recovery_state'], 'final');
+      expect(fresh['overnight_day'], today);
+      expect(fresh['showing_prior_overnight'], isFalse);
     });
   });
 }

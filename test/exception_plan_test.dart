@@ -109,6 +109,25 @@ void main() {
     expect(n.dedupeKey, '$_today:exception:medical');
   });
 
+  // TAKT 24.11.: Kurz nach Mitternacht kennt der Check erst wenige Minuten.
+  test('irregular rhythm waits for enough beats', () {
+    List<ExceptionNotice> at(int? beats, {double? readiness}) => planExceptionNotices(
+        _cd(unsettled: readiness == null),
+        today: _today,
+        irregularFlag: 1.0,
+        irregularBeats: beats,
+        storedReadiness: readiness);
+    expect(at(1005), isEmpty);
+    expect(at(kIrregularNoticeMinBeats - 1), isEmpty);
+    expect(at(kIrregularNoticeMinBeats).single.dedupeKey, '$_today:exception:medical');
+    // Unbekannt unterdrückt nichts.
+    expect(at(null).single.medical, isTrue);
+    // Andere Befunde des Tages gehen weiter raus, dann nicht als medizinisch.
+    final low = at(1005, readiness: 20).single;
+    expect(low.findings.single.kind, FindingKind.lowReadiness);
+    expect(low.medical, isFalse);
+  });
+
   test('a stale anchor raises nothing dated on it', () {
     expect(
         planExceptionNotices(_cd(),

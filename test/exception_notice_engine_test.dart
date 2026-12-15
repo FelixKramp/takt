@@ -72,6 +72,50 @@ void main() {
     expect(shown.single.dedupeKey, '$yesterday:exception:medical');
   });
 
+  // TAKT 24.11.: Der Rhythmus-Check meldet erst mit genug Herzschlägen.
+  test('irregular rhythm waits for enough beats, then buzzes once', () async {
+    Future<void> bank(int beats) async {
+      final db = await LocalDb.instance;
+      await db.insert(
+        'day_result',
+        {
+          'day_id': today,
+          'algo_version': 1,
+          'payload_json': jsonEncode({
+            'clinical': {
+              'irregular_24h': {
+                'value': {'n_beats': beats, 'flag': true},
+              },
+            },
+          }),
+          'computed_at': 1,
+        },
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+      await db.insert(
+        'metric_series',
+        {'date': today, 'key': 'irregular_rhythm_flag', 'value': 1.0},
+        conflictAlgorithm: ConflictAlgorithm.replace,
+      );
+    }
+
+    await LocalDb.putBaseline(
+      'crossday',
+      jsonEncode({
+        'recent': [
+          {'date': today, 'unsettled': true},
+        ],
+      }),
+    );
+    await bank(1005);
+    await runPass();
+    expect(shown, isEmpty);
+    await bank(12000);
+    await runPass();
+    await runPass();
+    expect(shown.single.dedupeKey, '$today:exception:medical');
+  });
+
   test('the same night does not buzz twice', () async {
     await seed(illnessDate: yesterday);
     await runPass();

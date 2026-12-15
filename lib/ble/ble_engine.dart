@@ -51,6 +51,7 @@ import '../sync/sync_policy.dart';
 import 'adapters/_registry.dart';
 import 'android_native_name.dart';
 import 'ble_state.dart';
+import 'standard_hr_recorder.dart';
 
 part 'transport.dart';
 
@@ -634,6 +635,10 @@ class _Session {
   /// checks this to stay off the link being closed. Ingress is frozen on it.
   bool closing = false;
 
+  /// The SIG Heart Rate Measurement (0x2A37) subscription for a
+  /// firmware-data-locked band is in place (or being set up) on this link.
+  bool standardHrArmed = false;
+
   /// Which registered band this link speaks. Defaults to gen4 (WHOOP 4) and is
   /// pinned once during service discovery via [applyBand] — everything that
   /// differs by band (frame header/CRC, GATT UUIDs, command envelope, history
@@ -1046,6 +1051,11 @@ class BleEngine {
   /// settings read here to make it a real user-facing toggle.
   final bool Function() gen5DeepBuffersEnabled;
 
+  /// TAKT: Optional persistence sink for standard BLE HRS (0x2A37) batches
+  /// captured while the band's WHOOP data channel is firmware-locked (edge#673).
+  final Future<int> Function(List<Sample> samples, {required String deviceFamily})?
+      onStandardHrBatch;
+
   BleEngine({
     required this.onRecord,
     required this.onState,
@@ -1060,6 +1070,7 @@ class BleEngine {
     this.liveOwners,
     this.onCommitBatch,
     this.onArchiveRecord,
+    this.onStandardHrBatch,
     this.cursorReader,
     this.deriveDebouncer = const DeriveDebouncer(),
     this.isBackgroundDrainer = false,
@@ -2229,6 +2240,13 @@ class BleEngine {
   /// whatever the freshness gate says.
   int? _batteryPackEventTs;
 
+  /// Baseline timestamp of a rev-1 gen5 GET_HELLO that reported `charging=true`.
+  /// Kept separate from [DeviceState.chargingTs] so reconnects do not trigger
+  /// live charging notifications in DeviceAlerts, while blocking replayed
+  /// `BATTERY_PACK_REMOVED(22)` events older than the HELLO from clobbering
+  /// fresh `charging=true`.
+  int? _helloChargingTs;
+
   /// Why the last running haptics pattern stopped (HAPTICS_TERMINATED(100),
   /// `expired`, `error` or `user_double_tap`. The double tap is the
   /// only way to learn the WEARER dismissed an alarm rather than letting it
@@ -2518,6 +2536,45 @@ class BleEngine {
   // "last data: Xs ago" readout.
   DateTime _lastRx = DateTime.fromMillisecondsSinceEpoch(0);
 
+  /// When the framed WHOOP stream last delivered a live HR. While it is
+  /// fresh, the standard 0x2A37 fallback stays quiet so the two never fight
+  /// over `liveHr`.
+  int? _framedHrAtMs;
+
+  /// Band family remembered for standard 0x2A37 persistence so the final flush
+  /// on disconnect still stamps the right family after `_session` clears.
+  String _standardHrFamily = 'gen5';
+
+  /// Discards any buffered 0x2A37 samples and awaits an in-flight recorder
+  /// flush. Called during `resetAllData()` while `ResetGate` is held.
+  Future<void> discardStandardHrPending() => hrsRecorder.discardPending();
+
+  /// Flushes any buffered 0x2A37 samples to SQLite immediately.
+  Future<void> flushStandardHrPending() => hrsRecorder.flush();
+
+  /// Tests only: overrides the directory [hrsRecorder] writes daily JSONL files to.
+  @visibleForTesting
+  Future<Directory> Function()? debugHrsBaseDir;
+
+  /// Writes every 0x2A37 sample of a firmware-locked band to a daily file and
+  /// persists valid batches into SQLite (see `standard_hr_recorder.dart`).
+  /// Replaceable in tests.
+  @visibleForTesting
+  late StandardHrRecorder hrsRecorder = StandardHrRecorder(
+    batteryPct: () => state.batteryPct,
+    baseDir: debugHrsBaseDir,
+    onPersistBatch: onStandardHrBatch == null
+        ? null
+        : (samples) async {
+            final written = await onStandardHrBatch!(
+              samples,
+              deviceFamily: _standardHrFamily,
+            );
+            if (written > 0) _noteStored();
+            return written;
+          },
+  );
+
   /// Wall-clock of the previous keep-alive tick. A tick that arrives more
   /// than two periods after this one means the process was suspended in
   /// between (iOS, between band prompts): silence accumulated then is not
@@ -2631,6 +2688,13 @@ class BleEngine {
     if (p != BleConnState.listening) {
       state.batteryPackPct = null;
       _batteryPackEventTs = null;
+    }
+    if (p != BleConnState.listening &&
+        p != BleConnState.subscribing &&
+        p != BleConnState.settingUp) {
+      state.firmware = null;
+      state.firmwareDataLocked = false;
+      _helloChargingTs = null;
     }
     onState(state);
   }
@@ -4111,6 +4175,24 @@ class BleEngine {
     unawaited(_runBatteryPackFollowUp(session));
   }
 
+  void _clearChargingFromPackInfo(int? startChargingTs, int attempt) {
+    var changed = false;
+    if (state.batteryPackPct != null) {
+      state.batteryPackPct = null;
+      changed = true;
+    }
+    // Only clear charging if no live charging event superseded the baseline
+    // while GET_BATTERY_PACK_INFO retries were in flight.
+    if (state.charging == true && state.chargingTs == startChargingTs) {
+      state.charging = false;
+      state.chargingTs = _wallSecs().round();
+      changed = true;
+    }
+    if (changed) onState(state);
+    _log('[PACK] GET_BATTERY_PACK_INFO reports detached on attempt '
+        '$attempt/$kBatteryPackInfoAttempts — clearing charging state.');
+  }
+
   /// The follow-up task itself: up to [kBatteryPackInfoAttempts] correlated
   /// `GET_BATTERY_PACK_INFO(151)` reads, [kBatteryPackInfoRetryDelay] apart.
   ///
@@ -4119,6 +4201,8 @@ class BleEngine {
   /// drops halfway through stops the loop rather than writing into a dead
   /// characteristic for another twenty seconds.
   Future<void> _runBatteryPackFollowUp(_Session session) async {
+    var detachedReplies = 0;
+    final startChargingTs = state.chargingTs;
     for (var attempt = 1; attempt <= kBatteryPackInfoAttempts; attempt++) {
       if (_sessionIsStale(session)) return;
       final out = await _sendAwaited(
@@ -4127,15 +4211,21 @@ class BleEngine {
         frameBuilder: (seq) =>
             cmdGetBatteryPackInfo(seq, profile: session.band),
       );
+      if (_sessionIsStale(session)) return;
       final info = out.written
           ? (await out.response)?.fields['battery_pack_info']
               as BatteryPackInfoResponse?
           : null;
+      if (_sessionIsStale(session)) return;
       if (info != null &&
           BatteryPackInfoGate.usable(
             identifier: info.identifier,
             name: info.name,
           )) {
+        if (!info.attached) {
+          _clearChargingFromPackInfo(startChargingTs, attempt);
+          return;
+        }
         _batteryPack = info;
         _batteryPackTs = _wallSecs().round();
         _log('[PACK] battery pack identified on attempt $attempt/'
@@ -4144,10 +4234,18 @@ class BleEngine {
             'type=${info.batteryPackType?.name ?? info.batteryPackTypeRaw}.');
         return;
       }
+      if (info != null && !info.attached) {
+        detachedReplies++;
+      }
       // "every unusable attempt is followed by the 5-second delay,
       // including the fifth". The band answers before it knows what it is
       // sitting on, so an early all-zero address is the expected reply.
       await Future.delayed(kBatteryPackInfoRetryDelay);
+    }
+    if (_sessionIsStale(session)) return;
+    if (detachedReplies == kBatteryPackInfoAttempts) {
+      _clearChargingFromPackInfo(startChargingTs, kBatteryPackInfoAttempts);
+      return;
     }
     _log('[PACK] no usable GET_BATTERY_PACK_INFO reply after '
         '$kBatteryPackInfoAttempts attempts — nothing changes; the band stays '
@@ -4319,7 +4417,16 @@ class BleEngine {
     bool fromMarkerHandler = false,
   }) async {
     final d = _drain;
-    if (_session?.connected != true || d == null) return false;
+    final session = _session;
+    if (session?.connected != true || d == null) return false;
+    // TAKT: On a firmware-data-locked band (edge#673) this link has already
+    // refused historical chunks twice while 0x2A37 live HR is our signal path.
+    // Re-running 10s timeouts + _offloadActive blocks syncNow() and holds
+    // DeriveScheduler without yielding any records.
+    if (state.firmwareDataLocked) {
+      unawaited(_armStandardHr(session!));
+      return false;
+    }
     if (!BackfillPolicy.shouldRun(
       trigger,
       _wallSecs(),
@@ -5660,6 +5767,76 @@ class BleEngine {
   bool _sessionIsStale(_Session session) =>
       _session != session || !session.connected;
 
+  /// A band on firmware 50.43.x without a WHOOP-signed certificate
+  /// (edge#673) withholds history AND the framed live HR, but still serves
+  /// the standard Bluetooth Heart Rate Service (0x180D) with no token. Once
+  /// the lock is flagged, subscribe to its measurement characteristic on this
+  /// link so the pulse keeps showing. It only feeds `liveHr`: it never clears
+  /// [DeviceState.firmwareDataLocked], because only data on the WHOOP channel
+  /// proves the lock is gone. The subscription ends with the session.
+  Future<void> _armStandardHr(_Session session) async {
+    if (session.standardHrArmed || _sessionIsStale(session)) return;
+    session.standardHrArmed = true;
+    _standardHrFamily = session.band.isGen5 ? 'gen5' : 'gen4';
+    BluetoothCharacteristic? hrm;
+    try {
+      for (final s in session.device.servicesList) {
+        if (s.uuid.str128.toLowerCase() != kHeartRateServiceUuid) continue;
+        for (final c in s.characteristics) {
+          if (c.uuid.str128.toLowerCase() == kHeartRateMeasurementUuid) {
+            hrm = c;
+          }
+        }
+      }
+    } catch (e) {
+      _log('[GATT] standard HR lookup failed: $e');
+    }
+    if (hrm == null) {
+      _log('[GATT] firmware data lock: band exposes no standard HR service '
+          '(0x180D) — no live-HR fallback on this link.');
+      return;
+    }
+    try {
+      await hrm.setNotifyValue(true).timeout(_notifySetupTimeout);
+    } catch (e) {
+      _log('[GATT] standard HR (0x2A37) subscribe failed: $e');
+      if (_session == session) session.standardHrArmed = false;
+      return;
+    }
+    if (_sessionIsStale(session)) return;
+    _log('[GATT] subscribed standard HR ${hrm.uuid.str128} '
+        '(firmware data lock fallback).');
+    session.subs.add(
+      hrm.onValueReceived.listen((v) => _onStandardHrValue(session, v)),
+    );
+  }
+
+  /// One 0x2A37 notification from the band's standard HR service.
+  void _onStandardHrValue(_Session session, List<int> value) {
+    if (_session != session || !session.connected || session.closing) return;
+    _standardHrFamily = session.band.isGen5 ? 'gen5' : 'gen4';
+    _lastRx = DateTime.now();
+    final s = parseHeartRateMeasurement(value);
+    if (s == null || s.hr <= 0) return;
+    // Raw, before any filtering: the night test wants to see contact losses.
+    hrsRecorder.add(hr: s.hr, rrMs: s.rrMs, contact: s.contact);
+    if (s.contact == false) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final framed = _framedHrAtMs;
+    if (framed != null && now - framed < 3000) return; // framed stream wins
+    state.liveHr = s.hr;
+    state.liveHrAt = now;
+    onState(state);
+  }
+
+  /// Tests only: a 0x2A37 value as if it arrived on the current link.
+  @visibleForTesting
+  void debugReceiveStandardHr(List<int> value) {
+    final session = _session;
+    if (session == null) return;
+    _onStandardHrValue(session, value);
+  }
+
   /// THE single historical-record processing path — used by BOTH the queued
   /// offload drain (real traffic) and the immediate fallback. Decode → gate
   /// (plausibility + frontier via [RecordGate]) → storage enqueue. Keeping one
@@ -6034,14 +6211,27 @@ class BleEngine {
         onState(state);
       }
     }
-    // Removal needs no freshness gate — forgetting a reading never claims
-    // anything — only to be newer than the reading it would clear.
+    // Removal needs no freshness gate for clearing pack pct — forgetting a
+    // reading never claims anything — only to be newer than the reading it
+    // would clear. For `charging`, also require a live timestamp so a replayed
+    // old removal cannot clear a fresh GET_HELLO `charging = true`.
     if (f['pack_connected'] == false && packEventIsNewest) {
       _batteryPackEventTs = packTs;
+      var changed = false;
       if (state.batteryPackPct != null) {
         state.batteryPackPct = null;
-        onState(state);
+        changed = true;
       }
+      final wallNow = _wallSecs().round();
+      if (state.charging == true &&
+          BatteryPolicy.acceptsEventReading(packTs, wallNow) &&
+          (state.chargingTs == null || packTs >= state.chargingTs!) &&
+          (_helloChargingTs == null || packTs >= _helloChargingTs!)) {
+        state.charging = false;
+        state.chargingTs = packTs;
+        changed = true;
+      }
+      if (changed) onState(state);
     }
     if (f.containsKey('charging')) {
       state.charging = f['charging'] as bool;
@@ -6168,16 +6358,29 @@ class BleEngine {
       // match. It is a filter, not a fail-closed check — and it runs AFTER
       // this publication either way.
       if (h.helloRevision == 1) {
+        final wallNow = _wallSecs().round();
         state.serial = cleanDeviceLabel(h.serial) ?? state.serial;
         if (h.batteryPct != null) state.batteryPct = h.batteryPct!.toDouble();
         state.charging = h.charging;
+        _helloChargingTs = h.charging == true
+            ? (BatteryPolicy.acceptsEventReading(h.tsSeconds, wallNow)
+                ? h.tsSeconds
+                : wallNow)
+            : null;
         state.wristOn = h.wristOn;
+        state.firmware = h.firmwareVersion;
         onState(state);
         unawaited(LocalDb.noteBandFirmware(h.firmwareVersion));
         _log('[HELLO gen5] serial=${h.serial} fw=${h.firmwareVersion} '
             'battery=${h.batteryPct}% charging=${h.charging} '
             'wrist=${h.wristOn} whoop5=${h.isWhoop5}');
       } else {
+        final rev3Fw =
+            h.helloRevision == 3 ? gen5HelloRev3Firmware(h.rawHex) : null;
+        if (state.firmware != rev3Fw) {
+          state.firmware = rev3Fw;
+          onState(state);
+        }
         // REVISION-NEUTRAL, deliberately. The line above names six fields read
         // at revision-1 offsets, and the foreground logger PERSISTS what it is
         // handed — so under an unknown layout it would bank a serial and a
@@ -6189,7 +6392,7 @@ class BleEngine {
             'serial, battery, charge and wrist state are NOT published or '
             'logged; the connection continues.');
         _log('[HELLO gen5] rev${h.helloRevision} '
-            'fw=${(h.helloRevision == 3 ? gen5HelloRev3Firmware(h.rawHex) : null) ?? '?'} '
+            'fw=${rev3Fw ?? '?'} '
             'body=${h.rawHex}');
       }
     }
@@ -6198,7 +6401,9 @@ class BleEngine {
       if (hr > 0) {
         state.liveHr = hr;
         state.liveHrAt = DateTime.now().millisecondsSinceEpoch;
+        _framedHrAtMs = state.liveHrAt;
         state.wristOn = (f['wearing'] as bool?) ?? state.wristOn;
+        state.firmwareDataLocked = false;
         onState(state);
       }
     }
@@ -6554,6 +6759,18 @@ class BleEngine {
       reason: 'no_history_start',
     );
     if (_sessionIsStale(session)) return;
+    if (!retry &&
+        isDataLockedFirmware(state.firmware) &&
+        (session.rx.chunks['data'] ?? 0) == 0 &&
+        !state.firmwareDataLocked) {
+      state.firmwareDataLocked = true;
+      state.strapNeedsReboot = false;
+      _stuckStrap = StuckStrapDetector();
+      onState(state);
+      _log('[SYNC] firmware ${state.firmware} returned 0 data chunks after '
+          'SEND_HISTORICAL_DATA — flagging firmware data lock (edge#673).');
+    }
+    if (state.firmwareDataLocked) unawaited(_armStandardHr(session));
     await _observeStuckStrap();
     if (!retry) return;
     _armHistoricalRetry(session, reason: 'no_history_start');
@@ -7824,6 +8041,16 @@ class BleEngine {
   /// and then sends nothing never reaches HISTORY_COMPLETE, so checking only
   /// there left it looping silently with the UI saying "connected".
   Future<void> _observeStuckStrap() async {
+    // TAKT: A firmware-locked strap (edge#673) refuses SEND_HISTORICAL_DATA by
+    // design — do not falsely flag `strapNeedsReboot` or loop defensive SET_CLOCK.
+    // Also guard reconnect retry #1 before `firmwareDataLocked` re-latches on
+    // timeout #2 (while firmware is already known 50.43+ and 0 WHOOP data
+    // chunks arrived on this session).
+    if (state.firmwareDataLocked) return;
+    if (isDataLockedFirmware(state.firmware) &&
+        (_session?.rx.chunks['data'] ?? 0) == 0) {
+      return;
+    }
     if (_stuckStrap.observe(
         _sessionNewestUnix, _recordGate.frontierTs, _monotonicSecs())) {
       state.strapNeedsReboot = true;
@@ -7846,6 +8073,14 @@ class BleEngine {
     final banked = d.recordsThisOffload > 0;
     _emptyStreak = banked ? 0 : (_emptyStreak + 1);
 
+    var cleared = false;
+    // HISTORY_COMPLETE itself arrives on the `data` characteristic, so even a
+    // zero-record completed offload proves the band is not firmware-data-locked.
+    if (state.firmwareDataLocked) {
+      state.firmwareDataLocked = false;
+      cleared = true;
+    }
+
     // Records arrived ⇒ both "the band is not handing anything over" flags are
     // over. Their detectors self-reset, but the flags themselves were set-only,
     // so once tripped they described the rest of the process. Now that they are
@@ -7855,9 +8090,12 @@ class BleEngine {
     if (banked && (state.syncClockLost || state.strapNeedsReboot)) {
       state.syncClockLost = false;
       state.strapNeedsReboot = false;
-      onState(state);
+      cleared = true;
       _log('[SYNC] records banked — clearing syncClockLost/strapNeedsReboot.');
+    } else if (cleared) {
+      _log('[SYNC] HISTORY_COMPLETE received — clearing firmwareDataLocked.');
     }
+    if (cleared) onState(state);
 
     // Empty-sync: ≥3 consecutive console-only completed offloads ⇒ RTC lost.
     // Completed only, deliberately: an aborted drain proves nothing about the
@@ -9224,6 +9462,11 @@ class BleEngine {
     session.closing = true;
     for (final sub in session.subs) {
       unawaited(sub.cancel());
+    }
+    if (session.standardHrArmed) {
+      final hrsClose = hrsRecorder.close();
+      _shutdownBanks.add(hrsClose);
+      unawaited(hrsClose.whenComplete(() => _shutdownBanks.remove(hrsClose)));
     }
     // Live arming is per-connection: applied clears now, the owners' intent
     // survives and is re-applied on the next link's first reconcile. A fresh

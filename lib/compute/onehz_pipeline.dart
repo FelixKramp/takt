@@ -46,6 +46,7 @@ import 'step_cadence.dart' show cadenceSpmForMinutes;
 // and a second copy here would be the exact drift SLP-09's timezone guard is
 // about.
 import 'substrate.dart' show tzOffsetSecondsAt;
+import '../takt/sleep/settled_efficiency.dart' show settledEfficiencyPct;
 
 const MetricCfg _skinTempAdcCfg = MetricCfg(
   minVal: 1.0,
@@ -607,7 +608,11 @@ Map<String, dynamic> deriveDayBundle(Map<String, dynamic> inputJson) {
   final tstSec = (d.sleepJson['tst_sec'] as num?)?.toInt();
   final wasoSec = (d.sleepJson['waso_sec'] as num?)?.toInt();
   final inBedSec = (d.sleepJson['in_bed_sec'] as num?)?.toInt();
-  final effPct = (d.sleepJson['efficiency_pct'] as num?)?.toDouble();
+  // TAKT 17.11.: Effizienz erst ab dem ersten richtigen Schlafblock, siehe
+  // lib/takt/sleep/settled_efficiency.dart. Ohne Block gilt OpenStraps Wert;
+  // wo OpenStrap keine Effizienz ausgibt (Ring ohne Phasen u. a.), Takt auch nicht.
+  final effRaw = (d.sleepJson['efficiency_pct'] as num?)?.toDouble();
+  final effPct = effRaw == null ? null : settledEfficiencyPct(d.hypnoStages) ?? effRaw;
   final nremSec = (d.sleepJson['nrem_sec'] as num?)?.toInt();
   // 4-class split of NREM into Light/Deep (Deep = LOW CONFIDENCE overlay).
   final lightSec = (d.sleepJson['light_sec'] as num?)?.toInt();

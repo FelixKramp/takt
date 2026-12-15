@@ -95,10 +95,21 @@ class _PulseDisplayState extends State<PulseDisplay> with WidgetsBindingObserver
     final live = c.select<AppState, int?>((a) => a.liveHr);
     final paired = c.select<AppState, bool>((a) => a.isPaired);
     final connected = c.select<AppState, bool>((a) => a.isConnected);
+    final fwLocked = c.select<AppState, bool>((a) => a.device.firmwareDataLocked);
+    final charging = c.select<AppState, bool>((a) => a.device.charging == true);
+    final wristOn = c.select<AppState, bool?>((a) => a.device.wristOn);
     c.select<AppState, int>((a) => a.liveHrTraceRev);
     if (live != null) _remember(live);
     return PulseView(
-      state: pulseStateOf(live: live, last: _last, paired: paired, connected: connected),
+      state: pulseStateOf(
+        live: live,
+        last: _last,
+        paired: paired,
+        connected: connected,
+        firmwareLocked: fwLocked,
+        charging: charging,
+        wristOn: wristOn,
+      ),
       trace: c.read<AppState>().liveHrTrace(),
       onPair: () => go(c, const MyDevices()),
       onTap: widget.onTap,
@@ -130,8 +141,11 @@ class PulseView extends StatelessWidget {
   String _reason(TaktText t) => switch (state.reason) {
         PulseReason.notPaired => t.notPaired,
         PulseReason.notConnected => t.notConnected,
-        PulseReason.notWorn =>
-          state.kind == PulseKind.never ? t.waitingForPulse : t.notWorn,
+        PulseReason.firmwareLocked => t.firmwareLocked,
+        PulseReason.charging => t.chargingNoLiveHr,
+        PulseReason.notWorn => t.notWorn,
+        PulseReason.noLiveHr =>
+          state.kind == PulseKind.never ? t.waitingForPulse : t.noLiveHr,
         null => '',
       };
 

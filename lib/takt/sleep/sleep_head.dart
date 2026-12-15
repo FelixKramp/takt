@@ -12,6 +12,7 @@ import '../../ui2/ui2.dart';
 import '../pult_tokens.dart';
 import '../stripe/stripe.dart';
 import '../today/dial_ring.dart';
+import 'sleep_order.dart';
 import 'sleep_score.dart';
 import 'sleep_tab_data.dart';
 import 'sleep_text.dart';
@@ -29,8 +30,9 @@ class TaktSleepHead extends StatelessWidget {
   Widget build(BuildContext c) {
     final t = SleepText.of(c);
     final p = P.of(c);
+    final host = TaktSleepHost.maybeOf(c);
     if (!view.hasNight) {
-      return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      final top = Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         _Card(child: Text(t.noNight, style: F.body.copyWith(color: p.ink))),
         if (view.bedRecTonight != null && view.wakeRecTonight != null) ...[
           const SizedBox(height: S.x3),
@@ -42,20 +44,35 @@ class TaktSleepHead extends StatelessWidget {
           ),
         ],
       ]);
+      if (host == null) return top;
+      return TaktSleepOrderedColumn(
+        top: top,
+        detailSections: host.sections,
+        trailing: host.trailing,
+      );
     }
     final band = view.score.band;
     final accent = band?.fill ?? p.ink3;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      _ScoreCard(view: view, accent: accent),
-      const SizedBox(height: S.x3),
-      _NightsCard(view: view, accent: accent),
-      _Title(t.durationNeed),
-      _NeedCard(view: view, accent: accent),
-      _Title(t.regularityPart),
-      _RegularityCard(view: view, accent: accent),
-      _Title(t.efficiencyPart),
-      _EfficiencyCard(view: view, accent: accent),
-    ]);
+    // TAKT 18.11.: Unter dem Score in der Reihenfolge aus „Schlaf anordnen“ —
+    // alle Abschnitte des Schlaf-Tabs zusammen, nicht nur die Kopfkarten.
+    return TaktSleepOrderedColumn(
+      top: _ScoreCard(view: view, accent: accent),
+      headSections: {
+        SleepSection.nights: [_NightsCard(view: view, accent: accent)],
+        SleepSection.need: [_Title(t.durationNeed), _NeedCard(view: view, accent: accent)],
+        SleepSection.regularity: [
+          _Title(t.regularityPart),
+          _RegularityCard(view: view, accent: accent),
+        ],
+        if (view.effPct != null)
+          SleepSection.efficiency: [
+            _Title(t.efficiencyPart),
+            _EfficiencyCard(view: view, accent: accent),
+          ],
+      },
+      detailSections: host?.sections ?? const {},
+      trailing: host?.trailing ?? const [],
+    );
   }
 }
 
@@ -192,11 +209,18 @@ class _ScoreCard extends StatelessWidget {
           _Part(t.durationPart,
               view.needMin == null ? '' : t.durationOf(durHm(view.sleptMin!), durHm(view.needMin!)),
               s.duration, accent),
-          _Part(t.efficiencyPart, view.effPct == null ? '' : '${view.effPct!.round()} %',
-              s.efficiency, accent),
+          if (s.efficiency != null)
+            _Part(t.efficiencyPart, view.effPct == null ? '' : '${view.effPct!.round()} %',
+                s.efficiency, accent),
           _Part(t.regularityPart, '', s.regularity, accent),
           const SizedBox(height: S.x1),
-          StripeDodge(line: true, child: Text(t.weights, style: F.cap.copyWith(color: p.ink3))),
+          StripeDodge(
+            line: true,
+            child: Text(
+              s.efficiency == null ? t.weightsNoEfficiency : t.weights,
+              style: F.cap.copyWith(color: p.ink3),
+            ),
+          ),
         ],
       ]),
     );
@@ -249,7 +273,7 @@ class _NightsCard extends StatelessWidget {
   Widget build(BuildContext c) {
     final p = P.of(c);
     final t = SleepText.of(c);
-    const maxH = 80.0;
+    const maxH = 160.0;
     return _Card(
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
         StripeDodge(
@@ -275,6 +299,16 @@ class _NightsCard extends StatelessWidget {
   }
 }
 
+/// TAKT 18.11.: Balkenhöhe der sieben Nächte auf voller Skala 0..100,
+/// quadratisch gestreckt ((score / 100)^2) auf größerer Karte (160 px):
+/// Dadurch heben sich 90, 85 und 70 klar voneinander ab (130 / 116 / 78 px),
+/// während auch seltene Nächte unter 50 (40 → 26 px, 30 → 14 px) sauber
+/// unterscheidbar bleiben.
+double nightBarFrac(int score) {
+  final frac = (score / 100).clamp(0.0, 1.0);
+  return (frac * frac).clamp(0.04, 1.0);
+}
+
 class _NightColumn extends StatelessWidget {
   const _NightColumn({required this.night, required this.last, required this.accent, required this.maxH});
   final NightBar night;
@@ -297,8 +331,12 @@ class _NightColumn extends StatelessWidget {
         _digits('$s', 13, last ? p.ink : p.ink2, align: 0.5),
         const SizedBox(height: S.x1),
         Container(
-          height: math.max(2.0, maxH * s / 100),
-          decoration: BoxDecoration(color: last ? accent : p.track, borderRadius: R.rSm),
+          key: ValueKey('night-bar-${night.day}'),
+          height: maxH * nightBarFrac(s),
+          decoration: BoxDecoration(
+            color: last ? accent : bandOf(s).fill.withValues(alpha: 0.55),
+            borderRadius: R.rSm,
+          ),
         ),
       ],
       const SizedBox(height: S.x1),

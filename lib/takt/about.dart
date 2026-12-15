@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../ui2/profile/profile.dart' show SetRow, settingsGroup;
 import '../ui2/ui2.dart';
 import 'brand.dart';
+import 'look.dart';
 import 'stripe/stripe.dart';
 import 'stripe/stripe_setup.dart';
 import 'takt_text.dart';
@@ -50,8 +51,8 @@ class TaktDisplayGroup extends StatelessWidget {
         SetRow(LucideIcons.ruler, C.orange, t.stripeTitle,
             sub: t.stripeSub,
             value: f == null ? t.off : '${(f * 100).round()} %',
-            onTap: () => Navigator.of(c).push(
-                MaterialPageRoute<void>(builder: (_) => const StripeSetupScreen()))),
+            onTap: () => Navigator.of(c).push(MaterialPageRoute<void>(
+                builder: (_) => const TaktLook(child: StripeSetupScreen())))),
       ]),
     );
   }

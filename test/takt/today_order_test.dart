@@ -38,6 +38,8 @@ void main() {
       TodaySection.week,
       TodaySection.tonight,
       TodaySection.cards,
+      TodaySection.water,
+      TodaySection.caffeine,
       TodaySection.watch,
       TodaySection.activities,
     ]);
@@ -107,5 +109,37 @@ void main() {
     await t.tap(find.byKey(const ValueKey('takt-arrange-reset')));
     await t.pumpAndSettle();
     expect(TodayOrder.read(), kDefaultTodayOrder);
+  });
+
+  testWidgets('Abschnitte ausblenden im Anordnen-Screen und auf Heute', (t) async {
+    t.view.physicalSize = const Size(390, 2400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+
+    await t.pumpWidget(host(const TodayArrangeScreen()));
+    await t.pumpAndSettle();
+
+    // Koffein per Schalter ausblenden
+    await t.tap(find.byKey(const ValueKey('takt-arrange-toggle-caffeine')));
+    await t.pumpAndSettle();
+    expect(TodayOrder.readHidden(), {TodaySection.caffeine});
+    expect(TodayOrder.hidden.value, {TodaySection.caffeine});
+
+    // Auf Heute ist Wasser sichtbar, Koffein ausgeblendet
+    final data = HomeData(readiness: m(62), strain: m(8), rhr: m(54), steps: m(3000));
+    await t.pumpWidget(host(TaktTodayView(
+      data: data,
+      pulse: livePulse,
+      water: const SizedBox(key: ValueKey('water-child')),
+      caffeine: const SizedBox(key: ValueKey('caffeine-child')),
+      hidden: TodayOrder.readHidden(),
+    )));
+    await t.pump();
+    expect(find.byKey(const ValueKey('water-child')), findsOneWidget);
+    expect(find.byKey(const ValueKey('caffeine-child')), findsNothing);
+
+    // Reset blendet alles wieder ein
+    TodayOrder.reset();
+    expect(TodayOrder.readHidden(), isEmpty);
   });
 }

@@ -31,6 +31,8 @@ import '../../models/metric.dart';
 import '../../state/app_state.dart';
 import '../../state/clock_format.dart' show formatClockOf;
 import '../../state/units_controller.dart';
+// TAKT (Feature 18): Direktstart eines Gym-Trainingsplans aus Gesundheit → Training.
+import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
 import '../activity/catalogue.dart';
 import '../activity/day_strain.dart';
 import '../activity/live.dart';
@@ -58,6 +60,25 @@ Future<Widget> taktWorkoutPicker(AppState app) async {
     weightKg: d.weightKg,
     host: activityHost(app, history: d.setHistory),
     recent: d.recent,
+  );
+}
+
+/// TAKT (Feature 18): Öffnet direkt das Krafttraining-Setup mit einem
+/// vorausgewählten Trainingsplan aus Gesundheit → Training.
+Future<Widget> taktStrengthSetupForPlan(
+  AppState app,
+  TaktWorkoutPlan plan,
+) async {
+  final d = await _loadWorkoutData(app);
+  final strength = allActivities.firstWhere(
+    (a) => a.name == 'Weight training',
+    orElse: () => allActivities.firstWhere((a) => a.track == Track.sets),
+  );
+  return ActivitySetup(
+    strength,
+    weightKg: d.weightKg,
+    host: activityHost(app, history: d.setHistory),
+    initialPlan: plan,
   );
 }
 
@@ -1303,6 +1324,8 @@ ActivityHost activityHost(AppState app,
     onSets: (sets) => _bankSets(app, sets),
     history: history,
     bandConnected: app.isConnected,
+    // TAKT (Feature 17): Live-Wiederholungszähler-Bridge.
+    reps: app.liveRepBridge,
   );
 }
 
@@ -1635,12 +1658,16 @@ List<double> _decodeZoneMinutes(Object? raw) => [
 
 /// One past session, opened from history — built from what the stores hold
 /// rather than from the six columns the list row carries.
-Future<ActivityResult> _detailOf(AppState app, _PastWorkout w) async {
+Future<ActivityResult> _detailOf(
+  AppState app,
+  _PastWorkout w, {
+  Map<String, dynamic>? preloadedBundle,
+}) async {
   var out = w.toResult();
   final repo = app.repo;
   if (repo == null) return out;
   try {
-    final b = await repo.getWorkout(w.id);
+    final b = preloadedBundle ?? await repo.getWorkout(w.id);
     final band = _topBand(b['zone_bands']);
     // The bundle's own split — and whether it is the one that ends up on
     // screen. A short or absent `zone_min` falls back to the list row's split
@@ -1873,22 +1900,40 @@ _PastWorkout? _pastFromRow(Map r) {
 /// Sportart-Wahl, neueste zuerst, höchstens sechs. Gleiche Regel wie die
 /// Kacheln oben im Aktivität-Tab: nur Trainings vom Band. Leer, wenn nichts
 /// zu lesen ist; dann zeigt die Liste die häufigen.
+///
+/// Liest direkt aus `LocalDb.sessionsInRange` (ohne 1-Hz-HR-Join über 30 Tage),
+/// damit das Öffnen der Sportart-Wahl beim Bearbeiten sofort reagiert.
 Future<List<Activity>> taktRecentSports(AppState? app) async {
+  final recent = <Activity>[];
+  void collect(Iterable<dynamic> rows) {
+    for (final r in rows) {
+      if (r is! Map) continue;
+      final type = r['type'] as String?;
+      if (type == null || type.isEmpty) continue;
+      final a = activityByName(type);
+      // Auch automatisch gespeicherte Erkennungen ohne Sportart („Other“)
+      // gehören nicht in die Liste: Sie sind keine Wahl.
+      if (a == null || a.name == 'Other') continue;
+      if (!recent.any((x) => x.name == a.name)) recent.add(a);
+      if (recent.length == 6) break;
+    }
+  }
+
+  try {
+    final nowSec = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    final fromSec = nowSec - 30 * 86400;
+    final rows = await LocalDb.sessionsInRange(fromSec, nowSec);
+    collect(rows);
+    if (recent.isNotEmpty) return recent;
+  } catch (_) {
+    // Fallback für Tests ohne geöffnete LocalDb.
+  }
   final repo = app?.repo;
   if (repo == null) return const [];
   try {
     final rows = (await repo.getWorkouts(range: 'month'))['workouts'];
     if (rows is! List) return const [];
-    final recent = <Activity>[];
-    for (final r in rows) {
-      if (r is! Map) continue;
-      final w = _pastFromRow(r);
-      // Auch automatisch gespeicherte Erkennungen ohne Sportart („Other“)
-      // gehören nicht in die Liste: Sie sind keine Wahl.
-      if (w == null || w.importedFrom != null || w.activity.name == 'Other') continue;
-      if (!recent.any((x) => x.name == w.activity.name)) recent.add(w.activity);
-      if (recent.length == 6) break;
-    }
+    collect(rows);
     return recent;
   } catch (_) {
     return const [];
@@ -1896,11 +1941,21 @@ Future<List<Activity>> taktRecentSports(AppState? app) async {
 }
 
 /// TAKT (Feature 08, T1): die Übersicht eines gespeicherten Trainings, wie
-/// sie der Aktivität-Tab öffnet. Null, wenn es das Training im letzten Monat
-/// nicht gibt.
+/// sie der Aktivität-Tab öffnet. Liest direkt `repo.getWorkout(id)` statt
+/// `getWorkouts(range: 'month')`, damit kein 30-Tage-1-Hz-Join beim Öffnen
+/// blockiert.
 Future<ActivityResult?> taktWorkoutResult(AppState app, String id) async {
   final repo = app.repo;
   if (repo == null) return null;
+  try {
+    final b = await repo.getWorkout(id);
+    if (b.isNotEmpty) {
+      final w = _pastFromRow(b);
+      if (w != null) return _detailOf(app, w, preloadedBundle: b);
+    }
+  } catch (_) {
+    // Fallback auf getWorkouts unten (z. B. Mock-Repo in Tests).
+  }
   final rows = (await repo.getWorkouts(range: 'month'))['workouts'];
   if (rows is! List) return null;
   for (final r in rows) {

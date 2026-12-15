@@ -213,6 +213,42 @@ ana.SleepSegmentation vendorOnlySegmentation(VendorNight n) {
   );
 }
 
+/// TAKT: Honest unstaged sleep segmentation for an HR-only night (e.g. WHOOP
+/// 5.0 50.43 standard BLE 0x2A37 stream where no accelerometer is available).
+/// Publishes sleep duration and bedtime/wake boundaries without fabricating
+/// light/deep/REM/wake stages (`kHrWindowNightSource` reports `{}` stages),
+/// while anchoring [onsetIdx]/[offsetIdx] to the caller's slice so downstream
+/// HRV/RHR slicing reads the exact nocturnal window.
+ana.SleepSegmentation hrOnlySleepSegmentation({
+  required int onsetSec,
+  required int offsetSec,
+  required int onsetIdx,
+  required int offsetIdx,
+}) {
+  final len = offsetSec - onsetSec;
+  if (len <= 0) return ana.SleepSegmentation.absent;
+  final night = VendorNight(
+    deviceId: '',
+    source: kHrWindowNightSource,
+    decodedAtSec: offsetSec,
+    epochs: [VendorEpoch(onsetSec, offsetSec, 'light')],
+  );
+  return _staged(
+    ana.SleepWindow(
+      onsetIdx: onsetIdx,
+      offsetIdx: offsetIdx,
+      onsetMs: onsetSec * 1000.0,
+      offsetMs: offsetSec * 1000.0,
+      immobile: const [],
+      zAngleDeg: const [],
+      sptSec: len,
+    ),
+    len,
+    night,
+    (len / (7 * 3600)).clamp(0.3, 0.95).toDouble(),
+  );
+}
+
 ana.SleepSegmentation _staged(
   ana.SleepWindow win,
   int inBed,

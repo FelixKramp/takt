@@ -15,6 +15,7 @@ import 'package:openstrap_edge/takt/today/pulse_display.dart';
 import 'package:openstrap_edge/takt/today/pulse_state.dart';
 import 'package:openstrap_edge/takt/today/takt_today_screen.dart';
 import 'package:openstrap_edge/ui2/charts.dart' show LineChart;
+import 'package:openstrap_edge/ui2/screens/driver_breakdown.dart' show driverFacts;
 import 'package:openstrap_edge/ui2/screens/home_screen.dart';
 import 'package:openstrap_edge/ui2/screens/readiness_detail.dart';
 import 'package:openstrap_edge/ui2/theme.dart';
@@ -127,14 +128,17 @@ void main() {
   group('Ring', () {
     final full = HomeData(readiness: m(62), strain: m(13.8), sleepMin: m(432), sleepNeedMin: m(480));
 
-    testWidgets('D3: erster Ring heißt Batterie, zeigt den Stand und die Ladung vom Morgen',
+    testWidgets('D3: erster Ring heißt Batterie, zeigt Flüssigkeits-Füllstand ohne „von X %“',
         (t) async {
       await pump(t, TaktTodayView(data: full, pulse: livePulse));
       final first = find.byType(DialRing).first;
       expect(find.descendant(of: first, matching: find.text('Batterie')), findsOneWidget);
       expect(find.descendant(of: first, matching: find.text('${batteryLeft(62, 13.8)}')),
           findsOneWidget);
-      expect(find.descendant(of: first, matching: find.text('von 62 %')), findsOneWidget);
+      expect(find.descendant(of: first, matching: find.text('von 62 %')), findsNothing);
+      final ring = t.widget<DialRing>(first);
+      expect(ring.liquidFrac, closeTo(batteryLeft(62, 13.8) / 100, 0.001));
+      expect(ring.peakFrac, closeTo(0.62, 0.001));
       expect(find.text('Erholung'), findsNothing);
     });
 
@@ -234,6 +238,137 @@ void main() {
       await pump(t, BatteryDetail(data: BatteryDetailData(morning: 78, now: now)));
       expect(find.text('Belastung noch nicht berechnet'), findsOneWidget);
     });
+
+    testWidgets('Faktoren der Morgenladung erscheinen direkt in BatteryDetail', (t) async {
+      final facts = driverFacts(
+        breakdown: const [
+          {'label': 'hrv', 'used': true, 'weight': .4, 'weighted_contribution': -6.2, 'past_mdc': true},
+          {'label': 'rhr', 'used': true, 'weight': .3, 'weighted_contribution': 2.1, 'past_mdc': false},
+        ],
+        baselines: const {
+          'hrv': {'value': 48.0, 'baseline': 64.0, 'spread': 6.0, 'delta': -16.0},
+          'resting_hr': {'value': 56.0, 'baseline': 56.0, 'spread': 2.0, 'delta': 0.0},
+        },
+      );
+      await pump(
+        t,
+        BatteryDetail(
+          data: BatteryDetailData(
+            morning: 62,
+            strain: 6.0,
+            strainCurve: const [0, 3.0, 6.0],
+            drivers: facts,
+            now: now,
+          ),
+        ),
+      );
+      expect(_key('takt-battery-drivers'), findsOneWidget);
+      expect(find.text('HRV'), findsOneWidget);
+      expect(find.text('Ruhepuls'), findsOneWidget);
+    });
+
+    test('Startwert-Verlauf: dichtes Fenster, Lücken, Vortags-Delta und Ø', () {
+      int sec(int day) =>
+          DateTime(2026, 12, day, 12).millisecondsSinceEpoch ~/ 1000;
+      final pts = <ChartPoint>[
+        (t: sec(1), v: 60),
+        (t: sec(2), v: 70),
+        // Tag 3 fehlt (Lücke bleibt null)
+        (t: sec(4), v: 66),
+        (t: sec(5), v: 78),
+      ];
+      final w = buildBatteryHistoryWindow(
+        pts,
+        days: 7,
+        anchor: DateTime(2026, 12, 5, 13),
+      );
+      expect(w.values.length, 7);
+      expect(w.validCount, 4);
+      expect(w.values.last, 78);
+      expect(w.values[w.values.length - 3], isNull); // Tag 3 fehlt
+      expect(w.deltaIsYesterday, isTrue);
+      expect(w.deltaLabel, 'Zu gestern');
+      expect(w.deltaPrevious, closeTo(12, 0.01));
+      expect(w.average, closeTo((60 + 70 + 66 + 78) / 4, 0.01));
+
+      // Vergangener Tag zeigt „Zum Vortag“ statt „Zu gestern“
+      final past = buildBatteryHistoryWindow(
+        pts,
+        days: 7,
+        anchor: DateTime(2026, 12, 5, 13),
+        anchorIsToday: false,
+      );
+      expect(past.deltaIsYesterday, isFalse);
+      expect(past.deltaLabel, 'Zum Vortag');
+
+      // Alte Punkte außerhalb des 7-Tage-Fensters liefern kein veraltetes Delta
+      final stale = buildBatteryHistoryWindow(
+        [(t: sec(1), v: 60), (t: sec(2), v: 70)],
+        days: 7,
+        anchor: DateTime(2026, 12, 20, 13),
+      );
+      expect(stale.validCount, 0);
+      expect(stale.deltaPrevious, isNull);
+      expect(stale.average, isNull);
+
+      // Lücke vor dem letzten Tag zeigt „Zum letzten Wert“
+      final gapped = buildBatteryHistoryWindow(
+        [(t: sec(1), v: 60), (t: sec(5), v: 75)],
+        days: 7,
+        anchor: DateTime(2026, 12, 5, 13),
+      );
+      expect(gapped.deltaLabel, 'Zum letzten Wert');
+      expect(gapped.deltaPrevious, closeTo(15, 0.01));
+    });
+
+    testWidgets('Startwert-Verlauf erscheint in BatteryDetail, 7T/14T/30T schaltbar, 320px/2.0x sauber', (t) async {
+      int sec(int day) =>
+          DateTime(2026, 12, day, 12).millisecondsSinceEpoch ~/ 1000;
+      final pts = <ChartPoint>[
+        for (var d = 1; d <= 5; d++) (t: sec(d), v: 55.0 + d * 5),
+      ];
+      t.view.physicalSize = const Size(320, 800);
+      t.view.devicePixelRatio = 1.0;
+      addTearDown(t.view.reset);
+
+      await t.pumpWidget(
+        MediaQuery(
+          data: const MediaQueryData(
+            size: Size(320, 800),
+            textScaler: TextScaler.linear(2.0),
+          ),
+          child: MaterialApp(
+            locale: const Locale('de'),
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            home: TaktLook(
+              child: BatteryDetail(
+                data: BatteryDetailData(
+                  morning: 80,
+                  strain: 6.0,
+                  strainCurve: const [0, 3.0, 6.0],
+                  morningHistory: pts,
+                  now: DateTime(2026, 12, 5, 13),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+
+      expect(_key('takt-battery-history'), findsOneWidget);
+      expect(find.text('Startwert-Verlauf'), findsOneWidget);
+      expect(find.text('Zu gestern'), findsOneWidget);
+      expect(find.text('+5 %'), findsOneWidget);
+      expect(find.text('7-Tage-Schnitt'), findsOneWidget);
+
+      await t.ensureVisible(_key('takt-battery-range-30'));
+      await t.tap(_key('takt-battery-range-30'));
+      await t.pumpAndSettle();
+      expect(find.text('30-Tage-Schnitt'), findsOneWidget);
+      expect(t.takeException(), isNull);
+    });
   });
 
   group('Woche', () {
@@ -320,7 +455,44 @@ void main() {
       // Tag 1 (Index 1, i = 5): 80 % morgens, Strain 19 → abends unter 20 %.
       expect(days[1].over, isTrue);
       expect(_key('takt-lr-over-1'), findsOneWidget);
+      expect(_key('takt-lr-left-1'), findsOneWidget);
       expect(find.textContaining('Mehr belastet als erholt'), findsOneWidget);
+    });
+
+    test('resolveLoadRecoveryLabels verhindert Überlappung bei nahen und vertauschten Werten', () {
+      // Identische Höhe: mindestens 20 px Abstand.
+      final same = resolveLoadRecoveryLabels(yCharge: 90, yStrain: 90, chartHeight: 188);
+      expect((same.strainY! - same.chargeY!).abs(), greaterThanOrEqualTo(20));
+
+      // Strain liegt höher (kleineres y) als Ladung: Strain darüber, Ladung darunter.
+      final inv = resolveLoadRecoveryLabels(yCharge: 110, yStrain: 95, chartHeight: 188);
+      expect(inv.strainY!, lessThan(95));
+      expect(inv.chargeY!, greaterThan(110));
+      expect((inv.chargeY! - inv.strainY!).abs(), greaterThanOrEqualTo(20));
+
+      // Am oberen Rand: beide im Zeichenbereich und getrennt.
+      final top = resolveLoadRecoveryLabels(yCharge: 26, yStrain: 26, chartHeight: 188);
+      expect(top.chargeY!, greaterThanOrEqualTo(10));
+      expect((top.strainY! - top.chargeY!).abs(), greaterThanOrEqualTo(20));
+    });
+
+    testWidgets('Belastung & Erholung: nahe Zahlen überlappen sich nicht im Layout', (t) async {
+      final today = DateTime(2026, 11, 25);
+      final days = [
+        for (var i = 6; i >= 0; i--)
+          BatteryDay(
+            day: DateTime(2026, 11, 25 - i),
+            // 50 % Ladung und Strain 10.5 liegen exakt auf derselben Höhe.
+            morning: 50.0,
+            strain: 10.5,
+          ),
+      ];
+      await pump(t, TaktLoadRecoveryWeek(days: days, today: today));
+      for (var i = 0; i < 7; i++) {
+        final cRect = t.getRect(_key('takt-lr-charge-$i'));
+        final sRect = t.getRect(_key('takt-lr-strain-$i'));
+        expect(cRect.overlaps(sRect), isFalse, reason: 'Tag $i darf nicht kollidieren');
+      }
     });
 
     testWidgets('14.11.: Belastung steht schon, solange die Batterie lernt', (t) async {

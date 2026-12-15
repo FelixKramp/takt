@@ -35,6 +35,12 @@ import '../../l10n/display_text.dart';
 import '../../l10n/decimal_text.dart';
 import '../../state/prefs.dart';
 import '../../state/units_controller.dart';
+// TAKT (Feature 17): Live-Wiederholungszähler im Krafttraining.
+import '../../takt/reps/rep_bridge.dart' show LiveRepBridge, RepLiveStatus;
+import '../../takt/reps/rep_live_card.dart' show TaktRepLiveCard;
+// TAKT (Feature 18): Gespeicherte Gym-Trainingspläne im Live-Krafttraining.
+import '../../takt/plans/plan_live_bar.dart' show TaktPlanLiveBar;
+import '../../takt/plans/plan_models.dart' show PlanExercise, TaktWorkoutPlan;
 import '../screens/home_screen.dart' show unitsOf;
 import '../charts.dart';
 import '../grammar.dart';
@@ -188,6 +194,9 @@ class ActivityHost {
   /// Whether the band is connected right now.
   final bool bandConnected;
 
+  /// TAKT (Feature 17): Optional live rep-counter bridge for strength workouts.
+  final LiveRepBridge? reps;
+
   const ActivityHost({
     this.feed,
     this.onStart,
@@ -195,6 +204,7 @@ class ActivityHost {
     this.onSets,
     this.history = const {},
     this.bandConnected = false,
+    this.reps,
   });
 
   /// No app behind the screens: they still render, nothing is persisted.
@@ -393,6 +403,8 @@ Widget liveFor(
   int? intervalWorkSec,
   int? intervalRestSec,
   int? intervalRounds,
+  // TAKT (Feature 18): Optionaler Gym-Trainingsplan für Arch.strength.
+  TaktWorkoutPlan? workoutPlan,
 }) {
   final p = private || a.private;
   final feed = host.feed;
@@ -405,7 +417,9 @@ Widget liveFor(
         history: history,
         private: p,
         onFinish: onFinish,
-        onSets: host.onSets),
+        onSets: host.onSets,
+        reps: host.reps,
+        workoutPlan: workoutPlan),
     Arch.laps => LiveSwim(a,
         feed: feed, weightKg: weightKg, private: p, onFinish: onFinish),
     Arch.flow => LiveFlow(a,
@@ -455,6 +469,9 @@ class LiveShell extends StatefulWidget {
   /// whatever the stores can add to it. Absent in tests and previews.
   final SessionFinish? onFinish;
 
+  /// TAKT (Feature 17): Called when the user toggles pause/resume.
+  final ValueChanged<bool>? onPauseChanged;
+
   const LiveShell(
     this.a, {
     super.key,
@@ -466,6 +483,7 @@ class LiveShell extends StatefulWidget {
     this.weightKg,
     this.footer,
     this.onFinish,
+    this.onPauseChanged,
   });
 
   @override
@@ -646,6 +664,7 @@ class LiveShellState extends State<LiveShell> {
                   onTap: () => setState(() {
                     paused = !paused;
                     LiveDraft.current?.setPaused(paused);
+                    widget.onPauseChanged?.call(paused);
                   }),
                   child: Container(
                     height: 60,
@@ -1159,6 +1178,12 @@ class LiveStrength extends StatefulWidget {
   /// Banks the log on every change. See [ActivityHost.onSets].
   final void Function(List<LoggedSet>)? onSets;
 
+  /// TAKT (Feature 17): Optional live rep counter bridge.
+  final LiveRepBridge? reps;
+
+  /// TAKT (Feature 18): Optionaler Gym-Trainingsplan.
+  final TaktWorkoutPlan? workoutPlan;
+
   const LiveStrength(this.a,
       {super.key,
       this.feed,
@@ -1166,7 +1191,9 @@ class LiveStrength extends StatefulWidget {
       this.private = false,
       this.history = const {},
       this.onFinish,
-      this.onSets});
+      this.onSets,
+      this.reps,
+      this.workoutPlan});
 
   @override
   State<LiveStrength> createState() => _LiveStrengthState();
@@ -1198,52 +1225,184 @@ class _LiveStrengthState extends State<LiveStrength> {
   final restLeft = ValueNotifier<int>(0);
   Timer? _rest;
 
+  // TAKT (Feature 17): Schützt manuelle ±1-Änderungen vor Auto-Übernahme.
+  bool _repsManuallyEdited = false;
+  int _lastAppliedRepRevision = 0;
+
+  // TAKT (Feature 18): Aktiver Gym-Trainingsplan (überlebt Minimieren via Draft).
+  TaktWorkoutPlan? _activePlan;
+
   @override
   void initState() {
     super.initState();
     _restore();
     _seedFromHistory();
+    restLeft.addListener(_onRestChanged);
+    final bridge = widget.reps;
+    if (bridge != null) {
+      // Erst Pause/Rest/Übung synchronisieren (preservePendingSet: damit ein
+      // während des Minimierens erkannter Satz nicht gelöscht wird, R10/W7).
+      bridge.setPaused(LiveDraft.current?.pausedAt != null);
+      bridge.setResting(restLeft.value > 0);
+      _syncRepExercise(preservePendingSet: true);
+      final snap = bridge.listenable.value;
+      _lastAppliedRepRevision = snap.setRevision;
+      if (snap.status == RepLiveStatus.setReady &&
+          snap.reps > 0 &&
+          restLeft.value == 0) {
+        reps = snap.reps.clamp(1, 200);
+      }
+      bridge.listenable.addListener(_onRepSnapshot);
+      bridge.attachAutoLogHandler(_handleAutoLog);
+    }
   }
 
   @override
   void dispose() {
+    restLeft.removeListener(_onRestChanged);
+    final bridge = widget.reps;
+    if (bridge != null) {
+      bridge.listenable.removeListener(_onRepSnapshot);
+      bridge.attachAutoLogHandler(null);
+    }
     _rest?.cancel();
     restLeft.dispose();
     super.dispose();
+  }
+
+  void _onRestChanged() {
+    widget.reps?.setResting(restLeft.value > 0);
+  }
+
+  void _syncRepExercise({bool preservePendingSet = false}) {
+    final bridge = widget.reps;
+    if (bridge == null) return;
+    if (plan.isEmpty) {
+      bridge.setExercise(null, preservePendingSet: preservePendingSet);
+    } else {
+      final d = def;
+      bridge.setExercise(
+        key,
+        label: d?.label ?? _currentPlanEx?.label,
+        preservePendingSet: preservePendingSet,
+      );
+    }
+  }
+
+  void _onRepSnapshot() {
+    final bridge = widget.reps;
+    if (!mounted || bridge == null) return;
+    final snap = bridge.listenable.value;
+    if (snap.status == RepLiveStatus.setReady &&
+        snap.setRevision > _lastAppliedRepRevision &&
+        snap.reps > 0) {
+      _lastAppliedRepRevision = snap.setRevision;
+      if (!_repsManuallyEdited && restLeft.value == 0) {
+        setState(() => reps = snap.reps.clamp(1, 200));
+      }
+    }
+  }
+
+  void _handleAutoLog() {
+    if (!mounted || plan.isEmpty || restLeft.value > 0) return;
+    logSet();
+  }
+
+  void _switchToSuggestedExercise(String suggestedKey) {
+    if (plan.isEmpty || suggestedKey == key) return;
+    final snap = widget.reps?.listenable.value;
+    final pendingReps = (snap != null &&
+            snap.status == RepLiveStatus.setReady &&
+            snap.reps > 0)
+        ? snap.reps.clamp(1, 200)
+        : null;
+    final oldIndex = index;
+    final mayReplace = setsHere.isEmpty;
+    _rest?.cancel();
+    restLeft.value = 0;
+    _repsManuallyEdited = false;
+    setState(() {
+      final existing = plan.indexOf(suggestedKey);
+      if (mayReplace) {
+        if (existing < 0) {
+          plan[oldIndex] = suggestedKey;
+          index = oldIndex;
+        } else {
+          plan.removeAt(oldIndex);
+          index = plan.indexOf(suggestedKey);
+        }
+      } else {
+        if (existing < 0) plan.add(suggestedKey);
+        index = plan.indexOf(suggestedKey);
+      }
+    });
+    _persistPlan();
+    _seedFromHistory();
+    // Gerade gezählten Satz über den Übungswechsel hinweg erhalten!
+    if (pendingReps != null) {
+      setState(() => reps = pendingReps);
+    }
+    _syncRepExercise(preservePendingSet: pendingReps != null);
   }
 
   /// Plan and sets written before this screen was rebuilt — the session was
   /// minimised, or the process was killed and relaunched.
   void _restore() {
     final draft = LiveDraft.current;
-    if (draft == null) return;
-    final savedPlan = draft.data['exercise_plan'];
-    if (savedPlan is List) {
-      for (final value in savedPlan) {
-        if (value is String && value.isNotEmpty && !plan.contains(value)) {
-          plan.add(value);
+    // TAKT (Feature 18): Trainingsplan aus Widget oder Draft übernehmen.
+    _activePlan = widget.workoutPlan;
+    if (_activePlan == null && draft != null) {
+      final savedTaktPlan = draft.data['takt_plan'];
+      if (savedTaktPlan is Map) {
+        _activePlan = TaktWorkoutPlan.fromDbRow(
+          savedTaktPlan.cast<String, Object?>(),
+        );
+      }
+    }
+    if (_activePlan != null && draft != null) {
+      draft.put('takt_plan', _activePlan!.toDbRow());
+    }
+    if (draft != null) {
+      final savedPlan = draft.data['exercise_plan'];
+      if (savedPlan is List) {
+        for (final value in savedPlan) {
+          if (value is String && value.isNotEmpty && !plan.contains(value)) {
+            plan.add(value);
+          }
+        }
+      }
+      final saved = draft.data['sets'];
+      if (saved is List) {
+        for (final e in saved) {
+          if (e is! Map) continue;
+          final k = e['k'];
+          if (k is! String) continue;
+          logged.add(LoggedSet(
+            k,
+            (e['reps'] as num?)?.toInt() ?? 0,
+            loadKg: (e['kg'] as num?)?.toDouble(),
+            rpe: (e['rpe'] as num?)?.toInt(),
+            restSec: (e['rest'] as num?)?.toInt(),
+            at: DateTime.fromMillisecondsSinceEpoch(
+                (e['at'] as num?)?.toInt() ?? 0),
+          ));
+          if (!plan.contains(k)) plan.add(k);
         }
       }
     }
-    final saved = draft.data['sets'];
-    if (saved is List) {
-      for (final e in saved) {
-        if (e is! Map) continue;
-        final k = e['k'];
-        if (k is! String) continue;
-        logged.add(LoggedSet(
-          k,
-          (e['reps'] as num?)?.toInt() ?? 0,
-          loadKg: (e['kg'] as num?)?.toDouble(),
-          rpe: (e['rpe'] as num?)?.toInt(),
-          restSec: (e['rest'] as num?)?.toInt(),
-          at: DateTime.fromMillisecondsSinceEpoch(
-              (e['at'] as num?)?.toInt() ?? 0),
-        ));
-        if (!plan.contains(k)) plan.add(k);
+    // Frischer Start mit Trainingsplan: alle Plan-Übungen in Reihenfolge anlegen.
+    if (plan.isEmpty && _activePlan != null) {
+      for (final ex in _activePlan!.exercises) {
+        if (ex.exerciseKey.isNotEmpty && !plan.contains(ex.exerciseKey)) {
+          plan.add(ex.exerciseKey);
+        }
+      }
+      if (plan.isNotEmpty) {
+        index = 0;
+        _persistPlan();
       }
     }
-    if (plan.isEmpty) return;
+    if (plan.isEmpty || draft == null) return;
     final savedIndex = (draft.data['exercise_index'] as num?)?.toInt();
     if (savedIndex != null && savedIndex >= 0 && savedIndex < plan.length) {
       index = savedIndex;
@@ -1279,9 +1438,32 @@ class _LiveStrengthState extends State<LiveStrength> {
 
   String get key => plan[index];
   ExerciseDef? get def => exerciseByKey(key);
+  PlanExercise? get _currentPlanEx =>
+      plan.isEmpty ? null : _activePlan?.exerciseForKey(key);
+  int get _currentRestTarget => _currentPlanEx?.restSec ?? restTarget;
   List<LoggedSet> get setsHere =>
       [for (final s in logged) if (s.exerciseKey == key) s];
   StrengthLog get log => StrengthLog(logged);
+
+  String _displayLabelOf(BuildContext c, String exerciseKey) {
+    final catalog = exerciseByKey(exerciseKey);
+    if (catalog != null) {
+      return catalog.labelFor(Localizations.localeOf(c).languageCode);
+    }
+    return _activePlan?.exerciseForKey(exerciseKey)?.label ?? exerciseKey;
+  }
+
+  void _jumpToPlanExercise(String exerciseKey) {
+    final existing = plan.indexOf(exerciseKey);
+    if (existing >= 0) {
+      if (existing != index) goExercise(existing);
+      return;
+    }
+    setState(() {
+      plan.add(exerciseKey);
+    });
+    goExercise(plan.length - 1);
+  }
 
   /// Open each exercise at what the user did last time. Nothing to go on →
   /// leave the stepper where it is rather than guessing a load, but take the
@@ -1289,13 +1471,34 @@ class _LiveStrengthState extends State<LiveStrength> {
   /// push-up after bench does not log the bench load.
   void _seedFromHistory() {
     if (plan.isEmpty) return;
+    // TAKT (Feature 18): Wenn in dieser Session schon Sätze für die Übung
+    // geloggt wurden, deren Gewicht & Wdh. wiederherstellen (wichtig beim
+    // freien Hin- und Herspringen im Gym).
+    final here = setsHere;
+    if (here.isNotEmpty) {
+      final last = here.last;
+      setState(() {
+        bodyweight = last.loadKg == null;
+        kg = last.loadKg ?? kg;
+        reps = last.reps;
+      });
+      return;
+    }
     final prev = widget.history[key]?.previous;
     if (prev == null) {
-      final here = setsHere;
-      final bw = here.isNotEmpty
-          ? here.last.loadKg == null
-          : def?.bodyweight ?? false;
-      if (bw != bodyweight) setState(() => bodyweight = bw);
+      final bw = def?.bodyweight ?? false;
+      final planEx = _currentPlanEx;
+      if (planEx != null) {
+        setState(() {
+          bodyweight = bw;
+          reps = planEx.repMin.clamp(1, 200);
+          if (!bw && planEx.targetKg != null) {
+            kg = planEx.targetKg!;
+          }
+        });
+      } else if (bw != bodyweight) {
+        setState(() => bodyweight = bw);
+      }
       return;
     }
     setState(() {
@@ -1309,6 +1512,9 @@ class _LiveStrengthState extends State<LiveStrength> {
     if (plan.isEmpty) return;
     HapticFeedback.mediumImpact();
     final now = DateTime.now();
+    // TAKT (Feature 17): Quittiert Live-Satz & lernt lokalen Fingerabdruck.
+    _repsManuallyEdited = false;
+    widget.reps?.onSetConfirmed(exerciseKey: key, reps: reps);
     // The rest ACTUALLY taken before this set, not the 90 s target — the
     // target is what the timer counted down, the gap is what happened.
     final prior = logged.isEmpty ? null : logged.last.at;
@@ -1319,7 +1525,7 @@ class _LiveStrengthState extends State<LiveStrength> {
           restSec: prior == null ? null : now.difference(prior).inSeconds,
           at: now));
     });
-    restLeft.value = restTarget;
+    restLeft.value = _currentRestTarget;
     _persist();
     _rest?.cancel();
     _rest = Timer.periodic(Motion.tick, (t) {
@@ -1343,9 +1549,11 @@ class _LiveStrengthState extends State<LiveStrength> {
     if (i < 0 || i >= plan.length) return;
     _rest?.cancel();
     restLeft.value = 0;
+    _repsManuallyEdited = false;
     setState(() => index = i);
     _persistPlan();
     _seedFromHistory();
+    _syncRepExercise();
   }
 
   Future<void> addExercise() async {
@@ -1358,12 +1566,14 @@ class _LiveStrengthState extends State<LiveStrength> {
     if (!mounted || picked == null) return;
     _rest?.cancel();
     restLeft.value = 0;
+    _repsManuallyEdited = false;
     setState(() {
       if (!plan.contains(picked)) plan.add(picked);
       index = plan.indexOf(picked);
     });
     _persistPlan();
     _seedFromHistory();
+    _syncRepExercise();
   }
 
   /// Replace an empty slot; once it has sets, switch/add instead so logged
@@ -1381,6 +1591,7 @@ class _LiveStrengthState extends State<LiveStrength> {
     if (!mounted || picked == null || picked == plan[oldIndex]) return;
     _rest?.cancel();
     restLeft.value = 0;
+    _repsManuallyEdited = false;
     setState(() {
       final existing = plan.indexOf(picked);
       if (mayReplace) {
@@ -1398,6 +1609,7 @@ class _LiveStrengthState extends State<LiveStrength> {
     });
     _persistPlan();
     _seedFromHistory();
+    _syncRepExercise();
   }
 
   List<String> get _recentKeys {
@@ -1431,6 +1643,7 @@ class _LiveStrengthState extends State<LiveStrength> {
       private: widget.private,
       weightKg: widget.weightKg,
       onFinish: widget.onFinish,
+      onPauseChanged: (p) => widget.reps?.setPaused(p),
       result: (elapsed) => _baseResult(widget.a,
           widget.feed?.call() ?? LiveFeed.none, widget.weightKg, elapsed,
           widget.private,
@@ -1521,6 +1734,22 @@ class _LiveStrengthState extends State<LiveStrength> {
       ]),
       const SizedBox(height: S.x5),
 
+      // TAKT (Feature 18): Kompakte Plan-Leiste (frei springbar im Gym).
+      if (_activePlan != null) ...[
+        TaktPlanLiveBar(
+          plan: _activePlan!,
+          activeKey: key,
+          completedSetsByKey: {
+            for (final s in logged)
+              s.exerciseKey: logged
+                  .where((x) => x.exerciseKey == s.exerciseKey)
+                  .length,
+          },
+          onSelectExercise: _jumpToPlanExercise,
+        ),
+        const SizedBox(height: S.x4),
+      ],
+
       // exercise navigation
       Row(children: [
         Pressable(
@@ -1543,9 +1772,7 @@ class _LiveStrengthState extends State<LiveStrength> {
               Row(mainAxisSize: MainAxisSize.min, children: [
                 Flexible(
                   child: Text(
-                      def?.labelFor(
-                              Localizations.localeOf(c).languageCode) ??
-                          key,
+                      _displayLabelOf(c, key),
                       textAlign: TextAlign.center,
                       style: F.t2.copyWith(color: p.ink)),
                 ),
@@ -1576,9 +1803,14 @@ class _LiveStrengthState extends State<LiveStrength> {
       const SizedBox(height: S.x4),
 
       // set dots — one per set logged for this exercise, plus the one in hand
+      // (TAKT Feature 18: zeigt mindestens die geplanten Zielsätze an).
       Row(
         mainAxisAlignment: MainAxisAlignment.center,
-        children: List.generate(setsHere.length + 1, (i) {
+        children: List.generate(
+            (_currentPlanEx != null &&
+                    _currentPlanEx!.targetSets > setsHere.length + 1)
+                ? _currentPlanEx!.targetSets
+                : setsHere.length + 1, (i) {
           final filled = i < setsHere.length;
           return Container(
             margin: const EdgeInsets.symmetric(horizontal: S.x1),
@@ -1707,9 +1939,27 @@ class _LiveStrengthState extends State<LiveStrength> {
               style: F.cap.copyWith(color: p.on(C.purple))),
         ),
         const SizedBox(height: S.x5),
+        // TAKT (Feature 17): Live-Wiederholungszähler-Karte über dem REPS-Stepper.
+        if (widget.reps != null) ...[
+          TaktRepLiveCard(
+            bridge: widget.reps!,
+            currentReps: reps,
+            onAcceptSuggestion: _switchToSuggestedExercise,
+            exerciseLabelOf: (k) => _displayLabelOf(c, k),
+          ),
+          const SizedBox(height: S.x4),
+        ],
         _stepper(c, p, l?.activityLiveRepsLabel ?? 'REPS', '$reps', '',
-            () => setState(() => reps = (reps - 1).clamp(1, 100)),
-            () => setState(() => reps = reps + 1)),
+            () {
+              _repsManuallyEdited = true;
+              widget.reps?.cancelAutoLog();
+              setState(() => reps = (reps - 1).clamp(1, 200));
+            },
+            () {
+              _repsManuallyEdited = true;
+              widget.reps?.cancelAutoLog();
+              setState(() => reps = reps + 1);
+            }),
         const SizedBox(height: S.x5),
         Align(
             alignment: Alignment.centerLeft,
@@ -1757,7 +2007,10 @@ class _LiveStrengthState extends State<LiveStrength> {
             CustomPaint(
                 size: const Size(170, 170),
                 painter:
-                    Ring(restLeft.value / restTarget, p.on(C.teal), p.track)),
+                    Ring(
+                        (restLeft.value / _currentRestTarget).clamp(0.0, 1.0),
+                        p.on(C.teal),
+                        p.track)),
             Column(mainAxisSize: MainAxisSize.min, children: [
               Text(clock(restLeft.value), style: F.n34.copyWith(color: p.ink)),
               if (logged.isNotEmpty)

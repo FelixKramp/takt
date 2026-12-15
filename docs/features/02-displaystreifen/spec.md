@@ -31,6 +31,11 @@ Für alle anderen Nutzer ist die Einstellung aus und ändert nichts.
   Ausgangslage: Ein weiterer Screen wird ins Takt-Design übertragen · Handlung: Zahlen setzen ·
   Ergebnis: Jede Zahl im Takt-Design läuft über dieselbe Ausweich-Komponente, sodass B2 und B3 dort
   ohne Zusatzarbeit gelten.
+- **B6** – Fließtext reißt nicht (2026-11-24)
+  Ausgangslage: Streifen gesetzt, ein Text mit oder ohne Zahlen läuft über den Streifen · Handlung:
+  Text ansehen · Ergebnis: Liegt der Streifen nur auf Buchstaben, bleibt ein mehrzeiliger Absatz, wie
+  er ist. Liegt er auf einer Zahl, rückt diese Zeile auseinander, und zwar auf der Seite, auf der
+  weniger schrumpft. Komma und Doppelpunkt zwischen Ziffern gehören zur Zahl.
 
 ## Randfälle
 - Querformat: Der Streifen sitzt dann an einer anderen Stelle. Takt rechnet die Position nur im

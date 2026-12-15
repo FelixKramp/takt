@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:openstrap_edge/l10n/app_localizations.dart';
+import 'package:openstrap_edge/models/activity_suggestion.dart';
 import 'package:openstrap_edge/models/metric.dart';
 import 'package:openstrap_edge/state/clock_format.dart' show formatClockMinute;
 import 'package:openstrap_edge/takt/battery/battery.dart';
 import 'package:openstrap_edge/takt/pult_tokens.dart' show Pult;
 import 'package:openstrap_edge/takt/sleep/sleep_score.dart';
+import 'package:openstrap_edge/takt/stripe/stripe.dart';
 import 'package:openstrap_edge/takt/takt_text.dart';
 import 'package:openstrap_edge/takt/today/activity_items.dart';
+import 'package:openstrap_edge/takt/today/activity_list.dart';
 import 'package:openstrap_edge/takt/today/dial_ring.dart';
 import 'package:openstrap_edge/takt/today/pulse_display.dart';
 import 'package:openstrap_edge/takt/today/pulse_state.dart';
@@ -71,9 +74,9 @@ void main() {
   testWidgets('A2: Drei Ringe zeigen ihre Werte', (t) async {
     await pump(t, TaktTodayView(data: full, pulse: livePulse));
     expect(find.byType(DialRing), findsNWidgets(3));
-    // Feature 04, D3: Der erste Ring ist die Batterie, 62 % am Morgen.
+    // Feature 04, D3: Der erste Ring ist die Batterie, 62 % am Morgen (ohne „von X %“-Zeile).
     expect(find.text('${batteryLeft(62, 13.8)}'), findsOneWidget);
-    expect(find.text('von 62 %'), findsOneWidget);
+    expect(find.text('von 62 %'), findsNothing);
     expect(find.text(ringViewOf(HomeRingKind.sleep, full, null).value), findsOneWidget);
   });
 
@@ -131,6 +134,70 @@ void main() {
     expect(find.textContaining(':32'), findsOneWidget);
     expect(find.text('Band nicht verbunden'), findsOneWidget);
     expect(t.getSize(find.byType(PulseView)).height, liveHeight);
+
+    await pump(
+      t,
+      PulseView(
+        state: PulseState(PulseKind.stale,
+            bpm: 70, at: DateTime(2026, 11, 6, 14, 32), reason: PulseReason.charging),
+      ),
+    );
+    expect(find.text('Lädt · kein Live-Puls'), findsOneWidget);
+    expect(t.getSize(find.byType(PulseView)).height, liveHeight);
+
+    await pump(
+      t,
+      PulseView(
+        state: PulseState(PulseKind.stale,
+            bpm: 70, at: DateTime(2026, 11, 6, 14, 32), reason: PulseReason.notWorn),
+      ),
+    );
+    expect(find.text('Band nicht angelegt'), findsOneWidget);
+    expect(t.getSize(find.byType(PulseView)).height, liveHeight);
+
+    await pump(
+      t,
+      PulseView(
+        state: PulseState(PulseKind.stale,
+            bpm: 70, at: DateTime(2026, 11, 6, 14, 32), reason: PulseReason.noLiveHr),
+      ),
+    );
+    expect(find.text('Kein Live-Puls'), findsOneWidget);
+    expect(t.getSize(find.byType(PulseView)).height, liveHeight);
+
+    await pump(
+      t,
+      PulseView(
+        state: PulseState(PulseKind.stale,
+            bpm: 70, at: DateTime(2026, 11, 6, 14, 32), reason: PulseReason.firmwareLocked),
+      ),
+    );
+    expect(find.text('Firmware 50.43 sperrt Daten'), findsOneWidget);
+    expect(t.getSize(find.byType(PulseView)).height, liveHeight);
+
+    // 320px / 200% Schriftgröße: kein Overflow beim langen 50.43-Hinweistext.
+    t.view.physicalSize = const Size(320, 640);
+    t.view.devicePixelRatio = 1;
+    await t.pumpWidget(MaterialApp(
+      locale: const Locale('de'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: MediaQuery(
+        data: const MediaQueryData(
+          size: Size(320, 640),
+          textScaler: TextScaler.linear(2.0),
+        ),
+        child: Scaffold(
+          body: PulseView(
+            state: PulseState(PulseKind.stale,
+                bpm: 70, at: DateTime(2026, 11, 6, 14, 32), reason: PulseReason.firmwareLocked),
+          ),
+        ),
+      ),
+    ));
+    await t.pump();
+    expect(find.text('Firmware 50.43 sperrt Daten'), findsOneWidget);
+    expect(t.takeException(), isNull);
   });
 
   testWidgets('A19: Ohne Messung keine Zahl, aber ein Weg zum Koppeln', (t) async {
@@ -147,10 +214,38 @@ void main() {
     expect(paired, isTrue);
   });
 
-  testWidgets('A19: Gekoppelt ohne Messung bietet kein Koppeln an', (t) async {
-    await pump(t, PulseView(state: const PulseState(PulseKind.never, reason: PulseReason.notWorn), onPair: () {}));
+  testWidgets('A19: Gekoppelt ohne Messung zeigt Warten, Laden oder Nicht angelegt', (t) async {
+    await pump(t, PulseView(state: const PulseState(PulseKind.never, reason: PulseReason.noLiveHr), onPair: () {}));
     expect(find.text('Band koppeln'), findsNothing);
     expect(find.text('Warte auf den Puls …'), findsOneWidget);
+
+    await pump(t, PulseView(state: const PulseState(PulseKind.never, reason: PulseReason.notWorn), onPair: () {}));
+    expect(find.text('Band nicht angelegt'), findsOneWidget);
+
+    await pump(t, PulseView(state: const PulseState(PulseKind.never, reason: PulseReason.charging), onPair: () {}));
+    expect(find.text('Lädt · kein Live-Puls'), findsOneWidget);
+
+    // EN-Texte für alle Zustände.
+    for (final (reason, expected) in const [
+      (PulseReason.firmwareLocked, 'Firmware 50.43 locks data'),
+      (PulseReason.charging, 'Charging · no live HR'),
+      (PulseReason.notWorn, 'Band not on your wrist'),
+      (PulseReason.noLiveHr, 'No live pulse'),
+    ]) {
+      await t.pumpWidget(MaterialApp(
+        locale: const Locale('en'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        home: Scaffold(
+          body: PulseView(
+            state: PulseState(PulseKind.stale,
+                bpm: 70, at: DateTime(2026, 11, 6, 14, 32), reason: reason),
+          ),
+        ),
+      ));
+      await t.pump();
+      expect(find.text(expected), findsOneWidget);
+    }
   });
 
   testWidgets('A20: Kalibrierung zeigt Fortschritt statt Wert', (t) async {
@@ -269,6 +364,105 @@ void main() {
     await pump(t, TaktTodayView(data: full, hrv: m(58), pulse: livePulse, items: [item('suggestion:a', 18, detected: true)]), scale: 2);
     expect(t.takeException(), isNull);
   });
+
+  testWidgets('Batterie-Wartebalken zeigt Restzeit & Fortschritt bei night_in_progress',
+      (t) async {
+    final now = DateTime(2026, 11, 26, 8, 42);
+    final wakeSec = DateTime(2026, 11, 26, 8, 30).millisecondsSinceEpoch ~/ 1000;
+    final sleeping = HomeData(
+      readiness: m(42),
+      recoveryState: 'night_in_progress',
+      strain: m(0.1),
+      rhr: m(58),
+      steps: m(54),
+    );
+    HomeRingKind? tapped;
+    await pump(
+      t,
+      TaktTodayView(
+        data: sleeping,
+        pulse: livePulse,
+        now: now,
+        wakeSec: wakeSec,
+        onRing: (k) => tapped = k,
+      ),
+    );
+    expect(find.byKey(const ValueKey('takt-battery-wait')), findsOneWidget);
+    expect(find.text('noch ~18 Min'), findsOneWidget);
+    final bar = t.widget<LinearProgressIndicator>(
+      find.byKey(const ValueKey('takt-battery-wait-bar')),
+    );
+    expect(bar.value, closeTo(0.4, 0.05));
+    await t.tap(find.byKey(const ValueKey('takt-battery-wait')));
+    expect(tapped, HomeRingKind.sleep);
+  });
+
+  // TAKT 27.11.: Der Tipp auf den Balken soll die Batterie rechnen, nicht den
+  // Schlaf-Screen öffnen (dort gab es bei normal erkannten Nächten nur
+  // „Zeiten selbst setzen“).
+  group('Batterie-Balken bestätigt direkt', () {
+    final now = DateTime(2026, 11, 26, 8, 42);
+    final wakeSec = DateTime(2026, 11, 26, 8, 30).millisecondsSinceEpoch ~/ 1000;
+    final sleeping = HomeData(
+      readiness: m(42),
+      recoveryState: 'night_in_progress',
+      strain: m(0.1),
+      rhr: m(58),
+      steps: m(54),
+    );
+
+    testWidgets('mit Aufwachzeit: Tipp bestätigt, öffnet keinen Schlaf-Screen', (t) async {
+      HomeRingKind? ring;
+      var confirmed = 0;
+      await pump(t, TaktTodayView(
+        data: sleeping,
+        pulse: livePulse,
+        now: now,
+        wakeSec: wakeSec,
+        onRing: (k) => ring = k,
+        onConfirmWake: () => confirmed++,
+      ));
+      expect(find.textContaining('Tippen, wenn du wach bist'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('takt-battery-wait')));
+      expect(confirmed, 1);
+      expect(ring, isNull);
+    });
+
+    testWidgets('ohne Aufwachzeit: Tipp führt zum Schlaf-Screen', (t) async {
+      HomeRingKind? ring;
+      var confirmed = 0;
+      await pump(t, TaktTodayView(
+        data: sleeping,
+        pulse: livePulse,
+        now: now,
+        onRing: (k) => ring = k,
+        onConfirmWake: () => confirmed++,
+      ));
+      expect(find.textContaining('Schlafzeiten zu setzen'), findsOneWidget);
+      await t.tap(find.byKey(const ValueKey('takt-battery-wait')));
+      expect(confirmed, 0);
+      expect(ring, HomeRingKind.sleep);
+    });
+
+    testWidgets('während der Bestätigung: „Wird berechnet…“, kein zweiter Tipp', (t) async {
+      HomeRingKind? ring;
+      var confirmed = 0;
+      await pump(t, TaktTodayView(
+        data: sleeping,
+        pulse: livePulse,
+        now: now,
+        wakeSec: wakeSec,
+        onRing: (k) => ring = k,
+        onConfirmWake: () => confirmed++,
+        confirmingWake: true,
+      ));
+      expect(find.text('Wird berechnet…'), findsOneWidget);
+      expect(find.text('noch ~18 Min'), findsNothing);
+      await t.tap(find.byKey(const ValueKey('takt-battery-wait')));
+      expect(confirmed, 0);
+      expect(ring, isNull);
+    });
+  });
 }
 
 // Feature 03, C11/C12: Der Schlafring zeigt den Schlafscore in der Farbe der
@@ -281,7 +475,7 @@ void sleepScoreRingTests() {
     await t.pumpWidget(host(TaktTodayView(
       data: full,
       pulse: livePulse,
-      sleepScore: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 89, regularity: 76),
+      sleepScore: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 84.5, regularity: 76),
     )));
     await t.pump();
     final rings = t.widgetList<DialRing>(find.byType(DialRing)).toList();
@@ -335,5 +529,191 @@ void sleepScoreRingTests() {
     await t.pumpWidget(host(TaktTodayView(data: full, pulse: livePulse)));
     await t.pump();
     expect(find.byKey(const ValueKey('takt-tonight')), findsNothing);
+  });
+
+  testWidgets('TAKT: offene Erkennung ohne Belastung zeigt Ladebalken + Jetzt-fertig, fertige nicht', (t) async {
+    t.view.physicalSize = const Size(390, 1400);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+
+    final startDt = DateTime(2026, 12, 8, 20, 0);
+    final endDt = DateTime(2026, 12, 8, 21, 0);
+    final now = endDt.add(const Duration(minutes: 12));
+    final startSec = startDt.millisecondsSinceEpoch ~/ 1000;
+    final endSec = endDt.millisecondsSinceEpoch ~/ 1000;
+    final sug = ActivitySuggestion(
+      id: '2026-12-08:$startSec',
+      kind: ActivityKind.workout,
+      startTs: startSec,
+      endTs: endSec,
+      revision: 1,
+      details: const {'avg_bpm': 148, 'peak_bpm': 176},
+    );
+    final pendingItem = ActivityItem(
+      id: 'suggestion:${sug.id}',
+      startTs: startSec,
+      endTs: endSec,
+      type: 'handball',
+      detected: true,
+      durationMin: 60,
+      avgHr: 148,
+      maxHr: 176,
+      suggestion: sug,
+    );
+    final settledItem = ActivityItem(
+      id: 'suggestion:done',
+      startTs: startSec - 7200,
+      endTs: endSec - 7200,
+      type: 'running',
+      detected: true,
+      durationMin: 40,
+      avgHr: 152,
+      maxHr: 180,
+      strain: 11.4,
+    );
+
+    ActivityItem? confirmed;
+    ActivityItem? opened;
+    await t.pumpWidget(host(
+      ActivityList(
+        items: [pendingItem, settledItem],
+        now: now,
+        onOpen: (i) => opened = i,
+        onConfirmNow: (i) => confirmed = i,
+      ),
+    ));
+    await t.pump();
+
+    expect(find.byKey(const ValueKey('takt-activity-strain-wait')), findsOneWidget);
+    expect(find.text('noch ~18 Min'), findsOneWidget);
+    final boxRect = t.getRect(find.byKey(const ValueKey('takt-activity-strain-wait')));
+    final etaRect = t.getRect(find.byKey(const ValueKey('takt-activity-strain-eta')));
+    expect(
+      boxRect.right - etaRect.right,
+      lessThanOrEqualTo(16),
+      reason: 'ETA muss rechtsbündig am Rand liegen, nicht in der Mitte schweben',
+    );
+    final bar = t.widget<LinearProgressIndicator>(
+      find.byKey(const ValueKey('takt-activity-strain-bar')),
+    );
+    expect(bar.value, closeTo(12 / 30, 0.01));
+
+    await t.tap(find.byKey(const ValueKey('takt-activity-confirm-now')));
+    expect(confirmed?.id, pendingItem.id);
+    expect(opened, isNull, reason: 'Jetzt-fertig darf nicht zusätzlich onOpen auslösen');
+    expect(t.takeException(), isNull);
+
+    // Während Bestätigung läuft: unbestimmter Balken, kein Jetzt-fertig & kein Verwerfen.
+    await t.pumpWidget(host(
+      ActivityList(
+        items: [pendingItem],
+        busyId: pendingItem.id,
+        now: now,
+        onConfirmNow: (_) {},
+        onDiscard: (_) {},
+      ),
+    ));
+    await t.pump();
+    expect(find.text('Wird berechnet…'), findsOneWidget);
+    expect(find.byKey(const ValueKey('takt-activity-confirm-now')), findsNothing);
+    expect(
+      t.widget<LinearProgressIndicator>(
+        find.byKey(const ValueKey('takt-activity-strain-bar')),
+      ).value,
+      isNull,
+    );
+
+    // Während Band-Sync läuft: kein Jetzt-fertig, um halbe Daten nicht einzufrieren.
+    await t.pumpWidget(host(
+      ActivityList(
+        items: [pendingItem],
+        syncing: true,
+        now: endDt.add(const Duration(minutes: 31)),
+        lastData: endDt.add(const Duration(minutes: 20)),
+        onConfirmNow: (_) {},
+      ),
+    ));
+    await t.pump();
+    expect(find.text('Band synct…'), findsOneWidget);
+    expect(find.byKey(const ValueKey('takt-activity-confirm-now')), findsNothing);
+
+    // Nach 30 Min mit vollständigen Daten, im Leerlauf: Bereit (kein ewiges „Wird berechnet…“).
+    await t.pumpWidget(host(
+      ActivityList(
+        items: [pendingItem],
+        now: endDt.add(const Duration(minutes: 31)),
+        lastData: endDt.add(const Duration(minutes: 30)),
+        onConfirmNow: (_) {},
+      ),
+    ));
+    await t.pump();
+    expect(find.text('Bereit'), findsOneWidget);
+    expect(find.byKey(const ValueKey('takt-activity-confirm-now')), findsOneWidget);
+  });
+
+  testWidgets('TAKT: Belastungs-Ladebalken überläuft nicht bei 3.1x, 320px & aktivem Streifen (DE & EN, Hell & Dunkel)', (t) async {
+    t.view.physicalSize = Size(320 * 3, 2000 * 3 * 3.1);
+    t.view.devicePixelRatio = 3;
+    final prevStripe = TaktStripe.fraction.value;
+    TaktStripe.fraction.value = 0.72;
+    addTearDown(() {
+      TaktStripe.fraction.value = prevStripe;
+      t.view.reset();
+    });
+
+    final startSec = DateTime(2026, 12, 8, 20, 0).millisecondsSinceEpoch ~/ 1000;
+    final endDt = DateTime(2026, 12, 8, 21, 0);
+    final endSec = endDt.millisecondsSinceEpoch ~/ 1000;
+    final pendingItem = ActivityItem(
+      id: 'suggestion:scale',
+      startTs: startSec,
+      endTs: endSec,
+      type: 'handball',
+      detected: true,
+      durationMin: 60,
+      avgHr: 148,
+      maxHr: 176,
+      suggestion: ActivitySuggestion(
+        id: 'scale',
+        kind: ActivityKind.workout,
+        startTs: startSec,
+        endTs: endSec,
+        revision: 1,
+      ),
+    );
+
+    for (final locale in const [Locale('de'), Locale('en')]) {
+      for (final brightness in Brightness.values) {
+        await t.pumpWidget(
+          MaterialApp(
+            locale: locale,
+            theme: ThemeData(brightness: brightness),
+            supportedLocales: AppLocalizations.supportedLocales,
+            localizationsDelegates: AppLocalizations.localizationsDelegates,
+            builder: (ctx, child) => MediaQuery(
+              data: MediaQuery.of(ctx).copyWith(
+                textScaler: const TextScaler.linear(3.1),
+              ),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: SingleChildScrollView(
+                child: ActivityList(
+                  items: [pendingItem],
+                  now: endDt.add(const Duration(minutes: 10)),
+                  onConfirmNow: (_) {},
+                ),
+              ),
+            ),
+          ),
+        );
+        await t.pump();
+        expect(t.takeException(), isNull, reason: '$locale $brightness');
+        expect(
+          find.text(locale.languageCode == 'de' ? 'noch ~20 Min' : '~20 min left'),
+          findsOneWidget,
+        );
+      }
+    }
   });
 }

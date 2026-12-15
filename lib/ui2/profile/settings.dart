@@ -1,5 +1,6 @@
 import '../../takt/about.dart';
 import '../../takt/brand.dart';
+import '../../takt/look.dart';
 import '../../takt/stripe/stripe.dart' show StripeDodge;
 import '../../takt/takt_text.dart';
 import '../../l10n/display_text.dart';
@@ -40,11 +41,19 @@ import '../../state/clock_format.dart';
 import '../../state/prefs.dart';
 import '../../state/units_controller.dart';
 import '../../telemetry/health_uploader.dart';
+import '../../takt/claude/claude_screen.dart';
+import '../../takt/claude/week_prompt.dart';
+// TAKT (Feature 18): Gym-Trainingspläne & optionaler Claude-API-Key.
+import '../../takt/plans/claude_api_key_sheet.dart';
+import '../../takt/plans/plan_sheet.dart';
+import '../../takt/today/band_status_banner.dart'
+    show BandBannerKind, TaktBandStatusView;
 import '../../theme/theme_controller.dart';
 import '../ui2.dart';
 import 'alarm.dart';
 import 'band_notifications.dart';
 import 'data.dart';
+import 'devices.dart';
 import 'gallery.dart';
 import 'gestures.dart';
 import 'profile.dart';
@@ -203,6 +212,8 @@ class _MoreSettingsState extends State<MoreSettings>
     return MoreSettingsView(
       version: _version,
       devMode: _dev,
+      firmwareDataLocked: app.isConnected && app.device.firmwareDataLocked,
+      onOpenDevices: () => goto(c, const MyDevices()),
       onVersionTap: _tapVersion,
       onToggleDev: () => _setDev(false),
       onGallery: () => goto(c, const GalleryScreen()),
@@ -234,6 +245,11 @@ class _MoreSettingsState extends State<MoreSettings>
       updateChecks: app.updateChecksEnabled,
       updateAvailable: app.updateAvailable,
       updateMandatory: app.updateMandatory,
+      // TAKT (Feature 16)
+      onClaude: () => goto(c, const TaktClaudeScreen()),
+      weekPrompt: WeekPrompt.enabled,
+      onToggleWeekPrompt: () =>
+          setState(() => WeekPrompt.setEnabled(!WeekPrompt.enabled)),
       onEditProfile: () => goto(c, const EditProfile()),
       onAlarm: () => goto(c, const AlarmScreen()),
       onNotifications: () => goto(c, const NotificationSettings()),
@@ -288,17 +304,26 @@ class _IconRow extends StatelessWidget {
   Widget build(BuildContext c) {
     final p = P.of(c);
     final l = AppLocalizations.of(c);
+    final takt = TaktLook.on(c);
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: S.x3),
       child: Row(children: [
-        Container(
-          width: 32,
-          height: 32,
-          alignment: Alignment.center,
-          decoration:
-              BoxDecoration(color: p.wash(C.indigo), borderRadius: R.rSm),
-          child: Icon(LucideIcons.image, size: 16, color: p.on(C.indigo)),
-        ),
+        if (takt)
+          SizedBox(
+            width: 24,
+            child: Center(
+              child: Icon(LucideIcons.image, size: 18, color: p.ink2),
+            ),
+          )
+        else
+          Container(
+            width: 32,
+            height: 32,
+            alignment: Alignment.center,
+            decoration:
+                BoxDecoration(color: p.wash(C.indigo), borderRadius: R.rSm),
+            child: Icon(LucideIcons.image, size: 16, color: p.on(C.indigo)),
+          ),
         const SizedBox(width: S.x3),
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -348,9 +373,12 @@ class _IconChoice extends StatelessWidget {
       child: Container(
         padding: const EdgeInsets.all(S.x1 / 2),
         decoration: BoxDecoration(
-          borderRadius: R.rMd,
+          borderRadius: TaktLook.on(c) ? R.rSm : R.rMd,
           border: Border.all(
-              color: selected ? p.on(C.indigo) : p.line, width: selected ? 2 : 1),
+              color: selected
+                  ? p.on(TaktLook.on(c) ? C.orange : C.indigo)
+                  : p.line,
+              width: selected ? 2 : 1),
         ),
         child: ClipRRect(
           borderRadius: R.rSm,
@@ -619,6 +647,11 @@ class MoreSettingsView extends StatelessWidget {
   /// says what it found, so without these two the whole poll was a no-op.
   final bool updateAvailable, updateMandatory;
 
+  /// TAKT: Firmware-50.43-Datensperre (edge#673) — hier statt dauerhaft auf
+  /// dem Heute-Homescreen als Hinweis-Banner gezeigt.
+  final bool firmwareDataLocked;
+  final VoidCallback? onOpenDevices;
+
   /// `0.9.26 (57)`, or empty until package_info answers — the About group is
   /// the whole reveal gesture, so it is not drawn against a blank.
   final String version;
@@ -628,6 +661,10 @@ class MoreSettingsView extends StatelessWidget {
   final bool devMode;
 
   final VoidCallback? onVersionTap, onToggleDev, onGallery;
+
+  /// TAKT (Feature 16): „Mit Claude auswerten“. Null: keine Gruppe.
+  final VoidCallback? onClaude, onToggleWeekPrompt;
+  final bool weekPrompt;
 
   final VoidCallback? onEditProfile,
       onAlarm,
@@ -674,11 +711,16 @@ class MoreSettingsView extends StatelessWidget {
     this.updateChecks = true,
     this.updateAvailable = false,
     this.updateMandatory = false,
+    this.firmwareDataLocked = false,
+    this.onOpenDevices,
     this.version = '',
     this.devMode = false,
     this.onVersionTap,
     this.onToggleDev,
     this.onGallery,
+    this.onClaude,
+    this.onToggleWeekPrompt,
+    this.weekPrompt = true,
     this.onEditProfile,
     this.onAlarm,
     this.onNotifications,
@@ -717,6 +759,13 @@ class MoreSettingsView extends StatelessWidget {
             child: ListView(
               padding: const EdgeInsets.fromLTRB(S.x4, 0, S.x4, S.x10),
               children: [
+                if (firmwareDataLocked) ...[
+                  const SizedBox(height: S.x3),
+                  TaktBandStatusView(
+                    kind: BandBannerKind.firmwareLocked,
+                    onOpenDevices: onOpenDevices,
+                  ),
+                ],
                 // No "Edit profile" here. It lives in one place — Quick access
                 // on the Profile screen — because two doors to one form is how
                 // a user ends up unsure which one is the real setting.
@@ -860,6 +909,34 @@ class MoreSettingsView extends StatelessWidget {
                               'fits you. Nothing leaves the device',
                       onTap: () => goto(c, const StepCalibrationScreen())),
                 ]),
+                // TAKT (Feature 16 & 18)
+                if (onClaude != null)
+                  settingsGroup(c, 'Claude', [
+                    SetRow(LucideIcons.sparkles, C.orange, ClaudeText.of(c).button,
+                        key: const ValueKey('takt-claude'),
+                        sub: ClaudeText.of(c).rowSub,
+                        onTap: onClaude),
+                    SetRow(LucideIcons.calendarDays, C.purple, ClaudeText.of(c).promptRow,
+                        key: const ValueKey('takt-week-prompt-row'),
+                        sub: ClaudeText.of(c).promptRowSub,
+                        value: weekPrompt ? on : off,
+                        chevron: false,
+                        onTap: onToggleWeekPrompt),
+                    SetRow(
+                        LucideIcons.dumbbell,
+                        C.orange,
+                        'Trainingspläne (Gym & Claude)',
+                        key: const ValueKey('takt-plans-settings-row'),
+                        sub: 'Plan diktieren, mit Claude erstellen oder bearbeiten',
+                        onTap: () => goto(c, const TaktPlanImportScreen())),
+                    SetRow(
+                        LucideIcons.keyRound,
+                        C.teal,
+                        'Claude API-Key (optional)',
+                        key: const ValueKey('takt-claude-api-key-row'),
+                        sub: 'Ohne Key kostenlos über die Claude-App; mit Key direkt in Takt',
+                        onTap: () => goto(c, const TaktClaudeApiKeyScreen())),
+                  ]),
                 settingsGroup(c, Localizations.localeOf(c).languageCode == 'de' ? 'Körperalter & Studien' : 'Body Age & Studies', [
                   SetRow(
                     LucideIcons.dna,
@@ -1788,6 +1865,8 @@ class _EditProfileViewState extends State<EditProfileView> {
   Widget build(BuildContext c) {
     final p = P.of(c);
     final l = AppLocalizations.of(c);
+    final takt = TaktLook.on(c);
+    final formAccent = takt ? C.orange : C.green;
     return Scaffold(
       backgroundColor: p.bg,
       body: SafeArea(
@@ -1800,7 +1879,7 @@ class _EditProfileViewState extends State<EditProfileView> {
                   onTap: _save,
                   child: Text(l?.actionSave ?? 'Save',
                       style: F.body.copyWith(
-                          color: p.on(C.green), fontWeight: FontWeight.w600)),
+                          color: p.on(formAccent), fontWeight: FontWeight.w600)),
                 )),
           ),
           Expanded(
@@ -1827,14 +1906,17 @@ class _EditProfileViewState extends State<EditProfileView> {
                         padding: const EdgeInsets.symmetric(
                             horizontal: S.x4, vertical: S.x2),
                         decoration: BoxDecoration(
-                          color: _sex == key ? p.wash(C.green) : p.card,
-                          borderRadius: R.rPill,
+                          color: _sex == key ? p.wash(formAccent) : p.card,
+                          borderRadius: takt ? R.rSm : R.rPill,
                           border: Border.all(
-                              color: _sex == key ? p.on(C.green) : p.line),
+                              color: _sex == key ? p.on(formAccent) : p.line),
                         ),
                         child: Text(label,
                             style: F.cap.copyWith(
-                                color: _sex == key ? p.on(C.green) : p.ink2)),
+                                color: _sex == key ? p.on(formAccent) : p.ink2,
+                                fontWeight: _sex == key
+                                    ? FontWeight.w600
+                                    : FontWeight.w400)),
                       ),
                     ),
                 ]),
@@ -1846,24 +1928,20 @@ class _EditProfileViewState extends State<EditProfileView> {
                   style: F.over.copyWith(color: p.ink3),
                 ),
                 const SizedBox(height: S.x2),
-                Pressable(
+                Surface(
+                  pad: const EdgeInsets.symmetric(
+                    horizontal: S.x4,
+                    vertical: S.x3,
+                  ),
                   onTap: _pickBirthdate,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: S.x4,
-                      vertical: S.x3,
-                    ),
-                    decoration: BoxDecoration(
-                      color: p.card,
-                      borderRadius: R.rMd,
-                      border: Border.all(color: p.line),
-                    ),
-                    child: Row(
-                      children: [
-                        Icon(LucideIcons.calendar, size: 18, color: p.ink3),
-                        const SizedBox(width: S.x3),
-                        Expanded(
-                          child: Text(
+                  child: Row(
+                    children: [
+                      Icon(LucideIcons.calendar, size: 18, color: p.ink3),
+                      const SizedBox(width: S.x3),
+                      Expanded(
+                        child: taktDodge(
+                          c,
+                          Text(
                             _birthdate != null
                                 ? _formatBirthdate(
                                     _birthdate!,
@@ -1879,18 +1957,19 @@ class _EditProfileViewState extends State<EditProfileView> {
                                   : FontWeight.normal,
                             ),
                           ),
+                          line: true,
                         ),
-                        if (_birthdate != null)
-                          Pressable(
-                            onTap: () => setState(() => _birthdate = null),
-                            child: Padding(
-                              padding: const EdgeInsets.only(right: S.x2),
-                              child: Icon(LucideIcons.x, size: 16, color: p.ink3),
-                            ),
+                      ),
+                      if (_birthdate != null)
+                        Pressable(
+                          onTap: () => setState(() => _birthdate = null),
+                          child: Padding(
+                            padding: const EdgeInsets.only(right: S.x2),
+                            child: Icon(LucideIcons.x, size: 16, color: p.ink3),
                           ),
-                        Icon(LucideIcons.chevronRight, size: 16, color: p.ink3),
-                      ],
-                    ),
+                        ),
+                      Icon(LucideIcons.chevronRight, size: 16, color: p.ink3),
+                    ],
                   ),
                 ),
                 const SizedBox(height: S.x4),
@@ -1980,8 +2059,9 @@ class _EditProfileViewState extends State<EditProfileView> {
       TextInputType kind) {
     final p = P.of(c);
     final l = AppLocalizations.of(c);
+    final focusColor = p.on(TaktLook.on(c) ? C.orange : C.green);
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      Text(label, style: F.over.copyWith(color: p.ink3)),
+      taktDodge(c, Text(label, style: F.over.copyWith(color: p.ink3)), line: true),
       TextField(
         controller: ctl,
         keyboardType: kind,
@@ -1994,7 +2074,7 @@ class _EditProfileViewState extends State<EditProfileView> {
           enabledBorder:
               UnderlineInputBorder(borderSide: BorderSide(color: p.line)),
           focusedBorder:
-              UnderlineInputBorder(borderSide: BorderSide(color: p.on(C.green))),
+              UnderlineInputBorder(borderSide: BorderSide(color: focusColor)),
         ),
       ),
     ]);

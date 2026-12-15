@@ -2155,7 +2155,10 @@ bool overnightSettled({
   required int? sleepOffsetSec,
   required int dataEdgeSec,
   int? nowSec,
+  // TAKT: Vom Nutzer gesetzte/bestätigte Schlafzeiten gelten sofort als fertig.
+  bool userConfirmed = false,
 }) {
+  if (userConfirmed) return true;
   if (sleepOffsetSec == null) {
     if (nowSec == null) return false;
     final now = DateTime.fromMillisecondsSinceEpoch(nowSec * 1000);
@@ -2205,10 +2208,15 @@ RecoveryState? recoveryStateOf({
   required int? wakeSec,
   required int dataEdgeSec,
   int? nowSec,
+  // TAKT: Vom Nutzer gesetzte/bestätigte Schlafzeiten sind sofort final.
+  bool userConfirmed = false,
 }) {
   if (overnightSettled(
-      sleepOffsetSec: wakeSec, dataEdgeSec: dataEdgeSec, nowSec: nowSec)) {
-    return RecoveryState.finalReady;
+      sleepOffsetSec: wakeSec,
+      dataEdgeSec: dataEdgeSec,
+      nowSec: nowSec,
+      userConfirmed: userConfirmed)) {
+    return wakeSec == null && userConfirmed ? null : RecoveryState.finalReady;
   }
   if (wakeSec == null) return null;
   return dataEdgeSec >= wakeSec + kWakeConfirmMarginSec
@@ -4363,6 +4371,9 @@ class DerivationEngine {
         ? await wearableNight(range.$1, range.$2)
         : null;
     if (ownNight != null) vendorNights = [...vendorNights, ownNight];
+    // TAKT: Allow HR-only unstaged sleep detection on nights recorded over the
+    // standard BLE 0x2A37 channel (WHOOP 5.0 50.43 without accelerometer).
+    final allowHrOnly = await LocalDb.hasStandardHrInRange(range.$1, range.$2);
     // Cancellable + TIMED OUT. This site previously used a bare `Isolate.run`
     // with no timeout at all, so a hung staging pass never completed its future
     // — `_running` stayed true and `DeriveScheduler._drain` never returned, i.e.
@@ -4395,6 +4406,7 @@ class DerivationEngine {
         override: override,
         priorSleep: priorSleep,
         vendorNights: vendorNights,
+        allowHrOnlySleep: allowHrOnly,
       );
       // Fold the MAIN sleep (most epochs) of a freshly-staged night into the
       // rolling profile — done here in the worker because the observations live
@@ -6853,6 +6865,9 @@ class DerivationEngine {
     final overnightComplete = overnightSettled(
       sleepOffsetSec: day.sleepOffsetSec,
       dataEdgeSec: dataNowSec,
+      // TAKT: Vom Nutzer gesetzte/bestätigte Schlafzeiten gelten sofort.
+      userConfirmed:
+          day.sleepSource == 'manual' || day.sleepSource == 'confirmed',
     );
     final current = await LocalDb.frozenHeadline();
     final next = nextFrozenHeadline(
@@ -7541,12 +7556,18 @@ class DerivationEngine {
       // Only a pin taken on the anchor day's own night (LocalDb.headlinePinFor).
       final pinValue =
           anchor == null ? null : await LocalDb.headlinePinFor(anchor.date);
+      final irregularFlag = anchor == null
+          ? null
+          : await LocalDb.metricValueOn(anchor.date, 'irregular_rhythm_flag');
       final notices = planExceptionNotices(
         cd,
         today: today,
-        irregularFlag: anchor == null
-            ? null
-            : await LocalDb.metricValueOn(anchor.date, 'irregular_rhythm_flag'),
+        irregularFlag: irregularFlag,
+        // TAKT 24.11.: nur gelesen, wenn der Check angeschlagen hat.
+        irregularBeats: irregularFlag == 1.0
+            ? irregularBeatsOf(_decodeBundle(
+                (await LocalDb.dayResult(anchor!.date))?['payload_json']))
+            : null,
         pin: pinValue == null ? null : (day: anchor!.date, value: pinValue),
         storedReadiness: anchor == null
             ? null
@@ -7604,6 +7625,16 @@ class DerivationEngine {
   /// different shapes for the same curve.
   static Map<String, dynamic>? _decodeBundle(Object? json) =>
       SeriesCodec.decodePayloadJson(json);
+
+  /// TAKT 24.11.: Herzschläge hinter dem Rhythmus-Check eines Tages.
+  @visibleForTesting
+  static int? irregularBeatsOf(Map<String, dynamic>? bundle) {
+    final clinical = bundle?['clinical'];
+    final env = clinical is Map ? clinical['irregular_24h'] : null;
+    final value = env is Map ? env['value'] : null;
+    final n = value is Map ? value['n_beats'] : null;
+    return n is num ? n.toInt() : null;
+  }
 
   /// One `day_result` row as a cross-day input record, with the per-day
   /// masks the rollup needs. Static and pure so it runs in the isolate.

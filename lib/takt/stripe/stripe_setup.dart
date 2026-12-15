@@ -6,6 +6,8 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../ui2/ui2.dart';
+import '../header.dart';
+import '../look.dart';
 import '../pult_tokens.dart';
 import '../takt_text.dart';
 import 'stripe.dart';
@@ -28,79 +30,79 @@ class _StripeSetupScreenState extends State<StripeSetupScreen> {
     final t = TaktText.of(c);
     final width = MediaQuery.sizeOf(c).width;
     final step = 0.5 / width;
-    return Scaffold(
-      backgroundColor: p.bg,
-      appBar: AppBar(title: Text(t.stripeTitle)),
-      body: Stack(
-        children: [
-          Positioned(
-            left: S.x4,
-            right: S.x4,
-            bottom: S.x4,
-            child: SafeArea(
-              top: false,
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(t.stripeHow, style: F.body.copyWith(color: p.ink)),
-                  const SizedBox(height: S.x3),
-                  Row(
-                    children: [
-                      _Nudge(
-                        key: const ValueKey('stripe-left'),
-                        icon: LucideIcons.chevronLeft,
-                        label: t.nudgeLeft,
-                        onTap: () => _set(_f - step),
-                      ),
-                      Expanded(
-                        child: Slider(
-                          value: _f,
-                          min: 0.001,
-                          max: 0.999,
-                          activeColor: Pult.orange,
-                          onChanged: _set,
+    return TaktLook(
+      child: Scaffold(
+        backgroundColor: p.bg,
+        body: Stack(
+          children: [
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(S.x4, 0, S.x4, S.x4),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    TaktHeader(t.stripeTitle, back: true),
+                    const Spacer(),
+                    Text(t.stripeHow, style: F.body.copyWith(color: p.ink)),
+                    const SizedBox(height: S.x3),
+                    Row(
+                      children: [
+                        _Nudge(
+                          key: const ValueKey('stripe-left'),
+                          icon: LucideIcons.chevronLeft,
+                          label: t.nudgeLeft,
+                          onTap: () => _set(_f - step),
                         ),
-                      ),
-                      _Nudge(
-                        key: const ValueKey('stripe-right'),
-                        icon: LucideIcons.chevronRight,
-                        label: t.nudgeRight,
-                        onTap: () => _set(_f + step),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: S.x3),
-                  BigButton(
-                    t.save,
-                    color: C.orange,
-                    onTap: () {
-                      TaktStripe.save(_f);
-                      Navigator.of(c).maybePop();
-                    },
-                  ),
-                  const SizedBox(height: S.x2),
-                  BigButton(
-                    t.remove,
-                    color: C.orange,
-                    soft: true,
-                    onTap: () {
-                      TaktStripe.clear();
-                      Navigator.of(c).maybePop();
-                    },
-                  ),
-                ],
+                        Expanded(
+                          child: Slider(
+                            value: _f,
+                            min: 0.001,
+                            max: 0.999,
+                            activeColor: Pult.orange,
+                            onChanged: _set,
+                          ),
+                        ),
+                        _Nudge(
+                          key: const ValueKey('stripe-right'),
+                          icon: LucideIcons.chevronRight,
+                          label: t.nudgeRight,
+                          onTap: () => _set(_f + step),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: S.x3),
+                    BigButton(
+                      t.save,
+                      color: C.orange,
+                      onTap: () {
+                        TaktStripe.save(_f);
+                        Navigator.of(c).maybePop();
+                      },
+                    ),
+                    const SizedBox(height: S.x2),
+                    BigButton(
+                      t.remove,
+                      color: C.orange,
+                      soft: true,
+                      onTap: () {
+                        TaktStripe.clear();
+                        Navigator.of(c).maybePop();
+                      },
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-          Positioned(
-            key: const ValueKey('stripe-line'),
-            left: _f * width - 1,
-            width: 2,
-            top: 0,
-            bottom: 0,
-            child: const IgnorePointer(child: ColoredBox(color: Pult.orange)),
-          ),
-        ],
+            Positioned(
+              key: const ValueKey('stripe-line'),
+              left: _f * width - 1,
+              width: 2,
+              top: 0,
+              bottom: 0,
+              child: const IgnorePointer(child: ColoredBox(color: Pult.orange)),
+            ),
+          ],
+        ),
       ),
     );
   }

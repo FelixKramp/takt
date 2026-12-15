@@ -12,6 +12,7 @@ import '../../data/day_label.dart' show todayLabel;
 import '../../ui2/revision.dart';
 import '../../ui2/screens/home_screen.dart' show repoOf;
 import 'sleep_head.dart';
+import 'sleep_order.dart';
 import 'sleep_score.dart';
 import 'sleep_tab_data.dart';
 
@@ -85,7 +86,15 @@ class _TaktSleepHeadLoaderState extends State<TaktSleepHeadLoader>
   Widget build(BuildContext c) {
     super.build(c);
     final v = _view;
-    if (v == null) return const SizedBox(height: 320);
+    final host = TaktSleepHost.maybeOf(c);
+    if (v == null) {
+      if (host == null) return const SizedBox(height: 320);
+      return TaktSleepOrderedColumn(
+        top: const SizedBox(height: 320),
+        detailSections: host.sections,
+        trailing: host.trailing,
+      );
+    }
     return TaktSleepHead(view: v);
   }
 }

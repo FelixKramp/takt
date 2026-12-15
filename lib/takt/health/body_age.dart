@@ -157,6 +157,13 @@ class BodyAgeFactor {
       );
 }
 
+/// Ein gespeicherter Wochenpunkt für den Körperalter-/Alterungstempo-Verlauf.
+typedef BodyAgeWeekPoint = ({String monday, double diffYears, double? bodyAge});
+
+/// Alterungstempo als Multiplikator aus der Jahresabweichung (`2^(diffYears / 8)`).
+/// `< 1,0` bedeutet langsamer als normal, `> 1,0` schneller.
+double paceOfAgingForDiff(double diffYears) => math.pow(2.0, diffYears / 8.0).toDouble();
+
 /// Ergebnis der Körperalter-Berechnung (K1–K5).
 class BodyAgeSnapshot {
   const BodyAgeSnapshot({
@@ -172,7 +179,12 @@ class BodyAgeSnapshot {
     this.recent = const {},
     this.recentDiffYears,
     this.recentDays = 0,
+    this.history = const [],
   });
+
+  /// Chronologisch sortierter Wochenverlauf (bis zu 26 Wochen) für die
+  /// Fortschrittskurve.
+  final List<BodyAgeWeekPoint> history;
 
   /// Dieselben Faktoren, gerechnet aus nur den letzten sieben Tagen (Schlüssel
   /// wie in [factors]). Nicht Teil der Wochen-Momentaufnahme: sie rechnen bei
@@ -203,6 +215,7 @@ class BodyAgeSnapshot {
         },
         recentDiffYears: week.hasFactors ? week.diffYears : null,
         recentDays: week.dataDays,
+        history: history,
       );
 
   /// [withRecent], oder unverändert ohne 7-Tage-Ergebnis.
@@ -785,6 +798,37 @@ double? _storedDiff(Object? raw) {
       : null;
 }
 
+/// Baut den chronologisch sortierten Wochenverlauf aus den gespeicherten
+/// Wochen-Momentaufnahmen (für die Verlaufskurve im Detail-Screen).
+List<BodyAgeWeekPoint> _historyFromWeeks(
+  Map<String, Object?> weeks, {
+  double? fallbackBaseAge,
+}) {
+  final keys = weeks.keys.toList()..sort();
+  final out = <BodyAgeWeekPoint>[];
+  for (final k in keys) {
+    final raw = weeks[k];
+    final diff = _storedDiff(raw);
+    if (diff == null) continue;
+    double? base = fallbackBaseAge;
+    if (raw is Map) {
+      final ex = raw['exact'];
+      final rl = raw['real'];
+      if (ex is num && ex.isFinite) {
+        base = ex.toDouble();
+      } else if (rl is num && rl.isFinite) {
+        base = rl.toDouble();
+      }
+    }
+    out.add((
+      monday: k,
+      diffYears: diff,
+      bodyAge: base == null ? null : (base + diff).clamp(_kMinBodyAge, _kMaxBodyAge).toDouble(),
+    ));
+  }
+  return out;
+}
+
 /// Alle gültigen Wochen; ein kaputter String oder kaputte Einträge ergeben eine
 /// leere bzw. kürzere Map (und werden beim nächsten Speichern überschrieben).
 Map<String, Object?> _readWeeks(SharedPreferences prefs) {
@@ -994,6 +1038,7 @@ Future<BodyAgeSnapshot> loadBodyAge(
   final stored = _snapshotFromJson(weeks[monday], monday: monday);
   if (stored != null) {
     final lockedDiff = stored.diffYears;
+    final hist = _historyFromWeeks(weeks, fallbackBaseAge: stored.chronologicalAge);
     return BodyAgeSnapshot(
       realAge: stored.realAge,
       exactAge: stored.exactAge,
@@ -1004,6 +1049,7 @@ Future<BodyAgeSnapshot> loadBodyAge(
       weekMonday: monday,
       prevWeekDelta: prevDiff == null ? null : lockedDiff - prevDiff,
       paceOfAging: stored.paceOfAging,
+      history: hist,
     ).withRecentOrSelf(week7);
   }
 
@@ -1099,6 +1145,16 @@ Future<BodyAgeSnapshot> loadBodyAge(
   // nichts speichern.
   if (!live.ready) return live;
 
+  if (prefs != null) {
+    try {
+      weeks[monday] = _snapshotToJson(live);
+      await _writeWeeks(prefs, weeks);
+    } catch (_) {}
+  }
+  final hist = _historyFromWeeks(
+    {...weeks, monday: _snapshotToJson(live)},
+    fallbackBaseAge: live.chronologicalAge,
+  );
   final result = BodyAgeSnapshot(
     realAge: live.realAge,
     exactAge: live.exactAge,
@@ -1109,12 +1165,7 @@ Future<BodyAgeSnapshot> loadBodyAge(
     weekMonday: monday,
     prevWeekDelta: prevDiff == null ? null : live.diffYears - prevDiff,
     paceOfAging: live.paceOfAging,
+    history: hist,
   ).withRecentOrSelf(week7);
-  if (prefs != null) {
-    try {
-      weeks[monday] = _snapshotToJson(live);
-      await _writeWeeks(prefs, weeks);
-    } catch (_) {}
-  }
   return result;
 }

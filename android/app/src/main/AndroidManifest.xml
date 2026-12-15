@@ -330,6 +330,15 @@
                 android:resource="@xml/widget_band_battery_info" />
         </receiver>
 
+        <!-- TAKT: Stopp-Button der „Handy suchen“-Sperrbildschirm-Benachrichtigung. -->
+        <receiver
+            android:name=".TaktStopRingReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="wtf.openstrap.openstrap_edge.STOP_FIND_PHONE" />
+            </intent-filter>
+        </receiver>
+
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data
@@ -348,6 +357,8 @@
         </intent>
         <!-- Health Connect app discovery (for install/status checks). -->
         <package android:name="com.google.android.apps.healthdata" />
+        <!-- TAKT (Feature 16): Text an die Claude-App geben. -->
+        <package android:name="com.anthropic.claude" />
         <!-- Lets url_launcher find a Custom Tabs browser for the "Sign in with
              ChatGPT" page (LaunchMode.inAppBrowserView); without it Android 11+
              falls back to a WebView. -->

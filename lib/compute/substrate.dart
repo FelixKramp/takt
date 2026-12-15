@@ -1243,6 +1243,7 @@ List<PhysioDay> calendarDays(
   int Function(int epochSec)? tzOffsetAt,
   List<({int startSec, int endSec, String dayKey})> priorSleep = const [],
   List<VendorNight> vendorNights = const [],
+  bool allowHrOnlySleep = false,
 }) {
   final tzOffset = tzOffsetAt ?? tzOffsetSecondsAt;
   if (sub.isEmpty) return const [];
@@ -1343,6 +1344,16 @@ List<PhysioDay> calendarDays(
           rrTsMs: rrTsSeg,
           forcedWindow: (onsetSec: ov.onsetSec, offsetSec: ov.offsetSec),
         );
+        if (!s.present && allowHrOnlySleep) {
+          final hrOnly = _hrOnlyFallback(
+            sub,
+            loS: loS,
+            hiS: hiS,
+            onsetSec: ov.onsetSec,
+            offsetSec: ov.offsetSec,
+          );
+          if (hrOnly != null && hrOnly.present) s = hrOnly;
+        }
         src = ov.source; // 'manual' | 'confirmed'
       } else {
         // Accel-led detection is only meaningful if we actually HAVE accel.
@@ -1385,8 +1396,35 @@ List<PhysioDay> calendarDays(
           // Propose the longest sustained nocturnal HR dip, then STAGE it via the
           // forced-window path. Marked low-confidence for a "is this right?" prompt.
           final tsSlice = [for (var i = loS; i < hiS; i++) sub.tsSec[i]];
-          final cand =
-              ana.hrLedSleepWindow(hrSlice, tsSlice, hrBaseline: hrBaseline);
+          List<double>? effectiveHrBaseline = hrBaseline;
+          // TAKT: On HR-only recordings when no prior-day waking baseline exists
+          // in the slice (e.g. DerivationEngine's single-day window where
+          // `loS == 0`), `hrLedSleepWindow` otherwise falls back to p30 of the
+          // whole slice — which lands inside sleep HR whenever sleep is >30% of
+          // the recorded hours (e.g. every morning), truncating or missing the
+          // night. Use the quiet half of waking daytime HR (10:00–22:00 local,
+          // >= 1 h observed) so its median equals daytime p25 and
+          // `hrLedSleepWindow` thresholds at p25 * 0.90.
+          if (allowHrOnlySleep && effectiveHrBaseline == null) {
+            final daytimeHr = <double>[];
+            for (var i = 0; i < hrSlice.length; i++) {
+              final h = hrSlice[i];
+              if (h <= 0) continue;
+              final localSec = tsSlice[i] + tzOffset(tsSlice[i]);
+              final hour = (((localSec % 86400) + 86400) % 86400) ~/ 3600;
+              if (hour >= 10 && hour < 22) daytimeHr.add(h);
+            }
+            if (daytimeHr.length >= 1800) {
+              daytimeHr.sort();
+              effectiveHrBaseline =
+                  daytimeHr.sublist(0, daytimeHr.length ~/ 2);
+            }
+          }
+          final cand = ana.hrLedSleepWindow(
+            hrSlice,
+            tsSlice,
+            hrBaseline: effectiveHrBaseline,
+          );
           if (cand != null &&
               fallbackNightAcceptable(cand.onsetSec, cand.offsetSec,
                   tzOffsetSec: tzOffset(cand.onsetSec),
@@ -1403,6 +1441,28 @@ List<PhysioDay> calendarDays(
             if (s2.present) {
               s = s2;
               src = 'auto_fallback';
+            } else if (allowHrOnlySleep) {
+              // TAKT: Pure HR/RR stream (WHOOP 5.0 50.43 over standard BLE
+              // 0x2A37) has no accelerometer, so forced-window van Hees
+              // returns unobserved even when HR covered the full dip. Stage as
+              // an honest unstaged HR-only night (duration + bedtime/wake, no
+              // fabricated sleep stages) when the candidate window itself lacks
+              // accel and HR meets the coverage floor.
+              final hrOnly = _hrOnlyFallback(
+                sub,
+                loS: loS,
+                hiS: hiS,
+                onsetSec: cand.onsetSec,
+                offsetSec: cand.offsetSec,
+              );
+              if (hrOnly != null && hrOnly.present) {
+                s = hrOnly;
+                src = 'auto_fallback';
+              } else if (s2.absenceReason != null &&
+                  cand.offsetSec >= dayStart &&
+                  cand.offsetSec < dayEnd) {
+                fallbackUnobserved = s2;
+              }
             } else if (s2.absenceReason != null &&
                 cand.offsetSec >= dayStart &&
                 cand.offsetSec < dayEnd) {
@@ -1584,6 +1644,38 @@ int _localMidnight(int epochSec) {
 int _nextLocalMidnight(int epochSec) {
   final d = DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: false);
   return DateTime(d.year, d.month, d.day + 1).millisecondsSinceEpoch ~/ 1000;
+}
+
+/// TAKT: Build an honest unstaged sleep window when only 1 Hz HR (no accel)
+/// covers `[onsetSec, offsetSec)`, provided the candidate window itself lacks
+/// accelerometer data (`< kMinAccelCoverageForVanHees`) and valid HR (`> 0`)
+/// covers at least [ana.kMinObservedFractionForSleep] of the window.
+ana.SleepSegmentation? _hrOnlyFallback(
+  Substrate sub, {
+  required int loS,
+  required int hiS,
+  required int onsetSec,
+  required int offsetSec,
+}) {
+  final span = offsetSec - onsetSec;
+  if (span <= 0) return null;
+  final startIdx = _lowerBound(sub.tsSec, onsetSec).clamp(loS, hiS);
+  final endIdx = _lowerBound(sub.tsSec, offsetSec).clamp(startIdx, hiS);
+  if (sub.accelPresentFraction(startIdx, endIdx) >=
+      kMinAccelCoverageForVanHees) {
+    return null;
+  }
+  var validHr = 0;
+  for (var i = startIdx; i < endIdx; i++) {
+    if (sub.hr[i] > 0) validHr++;
+  }
+  if (validHr < span * ana.kMinObservedFractionForSleep) return null;
+  return hrOnlySleepSegmentation(
+    onsetSec: onsetSec,
+    offsetSec: offsetSec,
+    onsetIdx: startIdx - loS,
+    offsetIdx: endIdx - loS,
+  );
 }
 
 /// First index i in sorted [xs] with xs[i] >= target (std lower_bound).

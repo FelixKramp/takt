@@ -10,7 +10,7 @@ freigegeben: 2026-11-08 (mit der Spec, kleines Feature)
   - `placeBlock(...)`: reine Funktion. Sie legt fest, wohin ein Wert mit Breite `w` in seinem Platz rückt, damit er den Streifen nicht berührt, und wie stark er schrumpft, wenn er auf keiner Seite passt.
   - `StripeDodge`: Hülle um eine Zahl oder Zeile. Ist der Streifen aus, reicht sie Layout und Zeichnen unverändert durch (B4).
     - Ist er an, rechnet sie beim Zeichnen die eigene Bildschirmposition aus. Im Modus `Block` verschiebt oder skaliert sie das Kind als Ganzes.
-    - Im Modus `Zeile` teilt sie eine Textzeile an der Wortgrenze vor dem Streifen und setzt den Rest rechts daneben (B2, B3).
+    - Im Modus `Zeile` teilt sie eine Textzeile nur, wenn der Streifen auf einer Zahl liegt: Entweder rückt das Wort mit dem Rest rechts daneben oder der Anfang samt Wort links davor, je nachdem, was weniger schrumpft (B2, B3, B6).
 - `lib/takt/stripe/stripe_setup.dart`: Einstellscreen mit Linie, Schieberegler, Feinschritten, „Speichern" und „Entfernen" (B1).
 - `lib/takt/about.dart`: Gruppe „Anzeige" mit der Zeile „Displaystreifen", eingehängt in die Einstellungen neben „Über diese App".
 - Heute-Screen: Ringwerte, Ring-Unterzeile, Puls, Karten, Strain und Detailzeile der Aktivitäten sowie die Statuszeile laufen über `StripeDodge` (B2, B5).

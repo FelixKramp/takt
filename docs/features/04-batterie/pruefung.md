@@ -323,3 +323,9 @@ Hinweise zu Ladezeit, Kosten und einer zweiten Strain-Zahl im Detail. Regression
 | D7 | ✅ | Siehe H12, roter Sonntag mit Satz. |
 | D8 | ✅ | Bestehender Streifen-Test grün. Der Fix ändert kein Layout. |
 | 01, 07 | ✅ | Alle 243 Tests in `test/takt` grün, HRV und Ruhepuls aus dem Verlauf auch bei werfenden Tageskurven. |
+
+## Runde 2026-11-27 · D9 (Build 50)
+
+| Bezug | Ergebnis | Befund |
+|---|---|---|
+| D9 | ⚠️ | Widget-Tests grün: mit Aufwachzeit bestätigt der Tipp und öffnet keinen Schlaf-Screen; ohne Aufwachzeit geht es zum Schlaf-Screen; während der Bestätigung „Wird berechnet…“ und kein zweiter Tipp. Dass eine bestätigte Nacht sofort `final` ist, deckt `recovery_states_test`. Auf dem Gerät morgens noch nicht geprüft. |

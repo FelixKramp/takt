@@ -5,6 +5,7 @@
 
 import 'dart:math' as math;
 
+import '../../compute/derivation_engine.dart' show kWakeConfirmMarginSec;
 import '../../l10n/app_localizations.dart';
 import '../../ui2/screens/home_screen.dart'
     show ChartPoint, HomeData, HomeRingKind, RingView, ringViewOf;
@@ -120,9 +121,84 @@ RingView batteryRing(HomeData d, AppLocalizations? l, TaktText t, {double? strai
     kind: HomeRingKind.recovery,
     label: t.battery,
     value: '$left',
-    sub: t.batteryOf(v.round()),
+    sub: '',
     frac: left / 100,
     provisional: base.provisional,
     why: strain == null ? t.strainPending : null,
+  );
+}
+
+/// Anteil 0…1 der Morgenladung für die Flüssigkeits- und Markenanzeige im
+/// Batterie-Ring. Null, wenn noch keine Erholung vorliegt oder die Nacht läuft.
+double? batteryMorningFrac(HomeData d) {
+  final v = d.readiness.value?.toDouble();
+  if (v == null || d.recoveryState == 'night_in_progress') return null;
+  return (v / 100).clamp(0.0, 1.0);
+}
+
+/// Fortschritt bis die morgendliche Batterie fertig berechnet ist.
+class BatteryWaitStatus {
+  const BatteryWaitStatus({
+    this.progress,
+    this.remainingMin,
+    this.syncing = false,
+    this.deriving = false,
+    this.canConfirmSleep = false,
+  });
+
+  /// 0.0…1.0 bei bekannter Aufwachzeit, sonst null (unbestimmter Balken).
+  final double? progress;
+
+  /// Geschätzte Restminuten bis zur 30-Minuten-Wachbestätigung, oder null.
+  final int? remainingMin;
+  final bool syncing;
+  final bool deriving;
+  final bool canConfirmSleep;
+}
+
+/// Liefert einen Wartestatus samt Fortschritt (0…1) und Restminuten, solange
+/// heute noch keine fertige Batterie vorliegt (z. B. während der 30-Minuten-
+/// Wachbestätigung oder beim Morgen-Sync). Null, sobald die Batterie steht.
+BatteryWaitStatus? batteryWaitStatus({
+  required HomeData data,
+  required bool isToday,
+  required DateTime now,
+  int? wakeSec,
+  bool syncing = false,
+  bool deriving = false,
+}) {
+  if (!isToday) return null;
+  final ready = data.readiness.value != null &&
+      data.recoveryState != 'night_in_progress' &&
+      data.recoveryState != 'provisional';
+  if (ready) return null;
+
+  final inProgress = data.recoveryState == 'night_in_progress' ||
+      data.recoveryState == 'provisional';
+  if (!inProgress && !syncing && !deriving) return null;
+
+  if (wakeSec != null) {
+    final nowSec = now.millisecondsSinceEpoch ~/ 1000;
+    final elapsed = (nowSec - wakeSec).clamp(0, kWakeConfirmMarginSec);
+    final remainingSec = math.max(0, wakeSec + kWakeConfirmMarginSec - nowSec);
+    final remainingMin = (remainingSec / 60.0).ceil();
+    final frac = remainingMin > 0
+        ? (elapsed / kWakeConfirmMarginSec).clamp(0.06, 0.95)
+        : (syncing || deriving ? null : 0.95);
+    return BatteryWaitStatus(
+      progress: frac,
+      remainingMin: remainingMin,
+      syncing: syncing,
+      deriving: deriving,
+      canConfirmSleep: true,
+    );
+  }
+
+  return BatteryWaitStatus(
+    progress: null,
+    remainingMin: null,
+    syncing: syncing,
+    deriving: deriving,
+    canConfirmSleep: inProgress,
   );
 }

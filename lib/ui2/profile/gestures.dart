@@ -14,31 +14,102 @@
 // the list. When native answers with nothing at all, the phone actions are
 // absent AND SAY SO, rather than leaving a gap to guess at.
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
 
 import '../../gestures/device_action.dart';
 import '../../l10n/app_localizations.dart';
+import '../../platform/device_actions.dart';
 import '../../state/app_state.dart';
 import '../ui2.dart';
 import 'profile.dart';
 
-class BandGestures extends StatelessWidget {
+class BandGestures extends StatefulWidget {
   const BandGestures({super.key});
+
+  @override
+  State<BandGestures> createState() => _BandGesturesState();
+}
+
+class _BandGesturesState extends State<BandGestures> {
+  bool _ringing = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshRinging();
+  }
+
+  Future<void> _refreshRinging() async {
+    final active = await DeviceActions.isRinging();
+    if (mounted && active != _ringing) setState(() => _ringing = active);
+  }
+
+  Future<void> _pick(AppState app, DeviceAction next) async {
+    final prev = app.gestureSettings.doubleTap;
+    if ((prev == DeviceAction.ringPhone || _ringing) &&
+        next != DeviceAction.ringPhone) {
+      await DeviceActions.stopRing();
+      if (mounted) setState(() => _ringing = false);
+    }
+    app.resetPendingDoubleTap();
+    await app.gestureSettings.setDoubleTap(next);
+    // Solange der Nutzer den Auslöser nicht manuell umgestellt hat, folgt der
+    // Default konsistent der Aktion (2× bei Handy suchen, sonst 1×).
+    app.gestureSettings.syncDefaultConfirmForAction();
+  }
+
+  Future<void> _testAction(DeviceAction action) async {
+    if (action == DeviceAction.ringPhone && _ringing) {
+      await DeviceActions.stopRing();
+    } else {
+      await DeviceActions.perform(action.id);
+    }
+    await _refreshRinging();
+  }
+
+  Future<void> _stopRing() async {
+    await DeviceActions.stopRing();
+    await _refreshRinging();
+  }
 
   @override
   Widget build(BuildContext c) {
     // `gestureSettings` is a ChangeNotifier the dispatcher reads live, so the
     // screen listens to the same object rather than keeping its own copy —
     // picking an action has to move the thing the band is about to consult.
-    final g = c.read<AppState>().gestureSettings;
+    final app = c.read<AppState>();
+    final g = app.gestureSettings;
     return ListenableBuilder(
-      listenable: g,
+      listenable: Listenable.merge([
+        g,
+        app.lastDoubleTapAt,
+        app.awaitingSecondDoubleTap,
+      ]),
       builder: (c, _) => BandGesturesView(
         chosen: g.doubleTap,
         supported: g.supported,
-        onPick: g.setDoubleTap,
+        onPick: (a) => _pick(app, a),
+        showLiveTest: true,
+        requireDoubleConfirm: g.requireDoubleConfirm,
+        onToggleConfirm: (v) {
+          app.resetPendingDoubleTap();
+          unawaited(g.setRequireDoubleConfirm(v));
+        },
+        awaitingSecondTap: g.requireDoubleConfirm &&
+            g.doubleTap != DeviceAction.none &&
+            app.awaitingSecondDoubleTap.value,
+        isRinging: _ringing,
+        lastTapAt: app.lastDoubleTapAt.value,
+        onTestAction: g.doubleTap.isNative
+            ? () => _testAction(g.doubleTap)
+            : null,
+        onStopRing: (_ringing || g.doubleTap == DeviceAction.ringPhone)
+            ? _stopRing
+            : null,
       ),
     );
   }
@@ -52,11 +123,29 @@ class BandGesturesView extends StatelessWidget {
 
   final ValueChanged<DeviceAction>? onPick;
 
+  /// TAKT: Optionales Live-Feedback, 2×-Fehlalarm-Schutz und Test-Buttons.
+  final bool showLiveTest;
+  final bool requireDoubleConfirm;
+  final ValueChanged<bool>? onToggleConfirm;
+  final bool awaitingSecondTap;
+  final bool isRinging;
+  final DateTime? lastTapAt;
+  final VoidCallback? onTestAction;
+  final VoidCallback? onStopRing;
+
   const BandGesturesView({
     super.key,
     required this.chosen,
     required this.supported,
     this.onPick,
+    this.showLiveTest = false,
+    this.requireDoubleConfirm = false,
+    this.onToggleConfirm,
+    this.awaitingSecondTap = false,
+    this.isRinging = false,
+    this.lastTapAt,
+    this.onTestAction,
+    this.onStopRing,
   });
 
   @override
@@ -94,6 +183,12 @@ class BandGesturesView extends StatelessWidget {
                     ),
                   ),
                 ),
+                if (onToggleConfirm != null) ...[
+                  _TriggerModeCard(
+                    requireDoubleConfirm: requireDoubleConfirm,
+                    onSelect: onToggleConfirm!,
+                  ),
+                ],
                 settingsGroup(c, l?.gesturesItDoesTitle ?? 'It does', [
                   for (final a in offered)
                     _ActionRow(
@@ -102,6 +197,18 @@ class BandGesturesView extends StatelessWidget {
                       onTap: onPick == null ? null : () => onPick!(a),
                     ),
                 ]),
+                if (showLiveTest || onTestAction != null || lastTapAt != null) ...[
+                  const SizedBox(height: S.x4),
+                  _LiveTestCard(
+                    chosen: chosen,
+                    requireDoubleConfirm: requireDoubleConfirm,
+                    awaitingSecondTap: awaitingSecondTap,
+                    isRinging: isRinging,
+                    lastTapAt: lastTapAt,
+                    onTest: onTestAction,
+                    onStopRing: onStopRing,
+                  ),
+                ],
                 if (noPhoneActions) ...[
                   const SizedBox(height: S.x5),
                   Section(
@@ -119,6 +226,238 @@ class BandGesturesView extends StatelessWidget {
             ),
           ),
         ]),
+      ),
+    );
+  }
+}
+
+/// TAKT: Auswahl zwischen 1× Doppeltippen und 2× Doppeltippen (Fehlalarm-Schutz).
+class _TriggerModeCard extends StatelessWidget {
+  const _TriggerModeCard({
+    required this.requireDoubleConfirm,
+    required this.onSelect,
+  });
+
+  final bool requireDoubleConfirm;
+  final ValueChanged<bool> onSelect;
+
+  @override
+  Widget build(BuildContext c) {
+    final isDe = Localizations.localeOf(c).languageCode == 'de';
+    return settingsGroup(c, isDe ? 'Auslöser' : 'Trigger', [
+      _TriggerOptionRow(
+        key: const ValueKey('takt-trigger-single'),
+        title: isDe ? '1× Doppeltippen' : 'Single double-tap',
+        subtitle: isDe
+            ? 'Schnell, kann beim Radfahren über Bodenwellen versehentlich auslösen.'
+            : 'Fast, but bumps while cycling can trigger it accidentally.',
+        selected: !requireDoubleConfirm,
+        onTap: () => onSelect(false),
+      ),
+      _TriggerOptionRow(
+        key: const ValueKey('takt-trigger-double'),
+        title: isDe
+            ? '2× Doppeltippen (Fehlalarm-Schutz)'
+            : '2× double-tap (false-trigger guard)',
+        subtitle: isDe
+            ? 'Zweimal kurz hintereinander doppeltippen (klopf-klopf … klopf-klopf, innerhalb 4,5 s). Empfohlen für Handy suchen.'
+            : 'Double-tap twice within 4.5 s (tap-tap … tap-tap). Recommended for Ring my phone.',
+        selected: requireDoubleConfirm,
+        onTap: () => onSelect(true),
+      ),
+    ]);
+  }
+}
+
+class _TriggerOptionRow extends StatelessWidget {
+  const _TriggerOptionRow({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext c) {
+    final p = P.of(c);
+    final l = AppLocalizations.of(c);
+    return Pressable(
+      onTap: onTap,
+      semanticLabel: '$title. $subtitle'
+          '${selected ? (l?.settingsSelectedSuffix ?? ' Selected.') : ''}',
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: S.x3),
+        child: Row(children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  style: F.body.copyWith(
+                    color: selected ? p.on(C.indigo) : p.ink,
+                    fontWeight: selected ? FontWeight.w600 : null,
+                  ),
+                ),
+                Text(subtitle, style: F.over.copyWith(color: p.ink3)),
+              ],
+            ),
+          ),
+          const SizedBox(width: S.x2),
+          Icon(
+            selected ? LucideIcons.check : LucideIcons.circle,
+            size: 17,
+            color: selected ? p.on(C.indigo) : p.line,
+          ),
+        ]),
+      ),
+    );
+  }
+}
+
+/// TAKT: Live-Test-Karte (zeigt sofort an, ob das Band das Doppeltippen
+/// geschickt hat, und erlaubt 1-Tipp-Test/Stopp für „Handy suchen“ & Co.).
+class _LiveTestCard extends StatelessWidget {
+  const _LiveTestCard({
+    required this.chosen,
+    required this.requireDoubleConfirm,
+    required this.awaitingSecondTap,
+    required this.isRinging,
+    required this.lastTapAt,
+    required this.onTest,
+    required this.onStopRing,
+  });
+
+  final DeviceAction chosen;
+  final bool requireDoubleConfirm;
+  final bool awaitingSecondTap;
+  final bool isRinging;
+  final DateTime? lastTapAt;
+  final VoidCallback? onTest;
+  final VoidCallback? onStopRing;
+
+  static String _clock(DateTime dt) =>
+      '${dt.hour.toString().padLeft(2, '0')}:'
+      '${dt.minute.toString().padLeft(2, '0')}:'
+      '${dt.second.toString().padLeft(2, '0')}';
+
+  @override
+  Widget build(BuildContext c) {
+    final p = P.of(c);
+    final isDe = Localizations.localeOf(c).languageCode == 'de';
+    final statusText = awaitingSecondTap
+        ? (isDe
+            ? '1/2 erkannt — jetzt innerhalb von 4,5 s nochmal doppeltippen!'
+            : '1/2 received — double-tap once more within 4.5 s!')
+        : (lastTapAt != null
+            ? (isDe
+                ? 'Letztes Doppeltippen vom Band erkannt um ${_clock(lastTapAt!)}.'
+                : 'Last band double-tap received at ${_clock(lastTapAt!)}.')
+            : (requireDoubleConfirm
+                ? (isDe
+                    ? 'Klopf zweimal kurz hintereinander doppelt (klopf-klopf … klopf-klopf) — hier siehst du live Schritt 1/2 und 2/2.'
+                    : 'Double-tap twice in a row (tap-tap … tap-tap) — you will see 1/2 and 2/2 live here.')
+                : (isDe
+                    ? 'Klopf zweimal kräftig aufs Band — sobald das Event ankommt, erscheint hier die Uhrzeit.'
+                    : 'Tap the band twice firmly — when the event arrives, the time appears here.')));
+    final statusColor = awaitingSecondTap
+        ? p.on(C.orange)
+        : (lastTapAt != null ? p.on(C.green) : p.ink2);
+    return Surface(
+      key: const ValueKey('takt-gesture-test-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            isDe
+                ? (chosen == DeviceAction.ringPhone
+                    ? 'Live-Test & Find-My-Alarm'
+                    : 'Live-Test')
+                : 'Live test',
+            style: F.body.copyWith(color: p.ink, fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: S.x1),
+          Text(
+            statusText,
+            style: F.cap.copyWith(
+              color: statusColor,
+              fontWeight: awaitingSecondTap ? FontWeight.w600 : null,
+              height: 1.4,
+            ),
+          ),
+          if (chosen == DeviceAction.ringPhone) ...[
+            const SizedBox(height: S.x1),
+            Text(
+              isDe
+                  ? 'Spielt über den Alarm-Kanal (durchbricht Lautlos & Vibrieren) und zeigt einen Stopp-Button auf dem Sperrbildschirm.'
+                  : 'Plays on the alarm channel (bypasses silent/vibrate) with a lock-screen stop button.',
+              style: F.over.copyWith(color: p.ink3, height: 1.4),
+            ),
+          ],
+          if (onTest != null || onStopRing != null) ...[
+            const SizedBox(height: S.x3),
+            Wrap(
+              spacing: S.x2,
+              runSpacing: S.x2,
+              children: [
+                if (onTest != null && !(chosen == DeviceAction.ringPhone && isRinging))
+                  Pressable(
+                    key: const ValueKey('takt-gesture-test-btn'),
+                    onTap: onTest,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: S.x3,
+                        vertical: S.x2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.wash(C.indigo),
+                        borderRadius: R.rSm,
+                        border: Border.all(color: p.on(C.indigo)),
+                      ),
+                      child: Text(
+                        isDe ? 'Jetzt testen' : 'Test now',
+                        style: F.cap.copyWith(
+                          color: p.on(C.indigo),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (onStopRing != null)
+                  Pressable(
+                    key: const ValueKey('takt-gesture-stop-ring-btn'),
+                    onTap: onStopRing,
+                    child: Container(
+                      constraints: const BoxConstraints(minHeight: 40),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: S.x3,
+                        vertical: S.x2,
+                      ),
+                      decoration: BoxDecoration(
+                        color: p.wash(C.red),
+                        borderRadius: R.rSm,
+                        border: Border.all(color: p.on(C.red)),
+                      ),
+                      child: Text(
+                        isDe ? 'Alarm stoppen' : 'Stop alarm',
+                        style: F.cap.copyWith(
+                          color: p.on(C.red),
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

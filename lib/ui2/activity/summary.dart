@@ -61,6 +61,7 @@ import '../../takt/look.dart' show TaktLook;
 import '../../takt/pult_tokens.dart' show Pult;
 import '../../takt/stripe/stripe.dart' show StripeDodge;
 import '../../takt/detail/hr_scrub.dart' show TaktHrScrub;
+import '../../takt/detail/zone_baseline.dart' show ZoneRange, loadZoneNormalRanges;
 import '../../takt/takt_text.dart' show TaktText;
 
 /// The defining visual object of an activity. Everything else supports it.
@@ -842,7 +843,27 @@ class _ActivitySummaryState extends State<ActivitySummary> {
   /// one for the rest of the screen's life.
   ActivityResult? _rated;
 
+  /// TAKT: ausgewählte Herzfrequenzzone (0…4) zur Hervorhebung in der Kurve.
+  int? _selectedZone;
+
+  /// TAKT: Normalbereiche je Zone aus vergangenen Trainings (25.–75. Perzentil).
+  List<ZoneRange>? _zoneNormal;
+
   ActivityResult get r => _rated ?? widget.result;
+
+  @override
+  void initState() {
+    super.initState();
+    _loadZoneNormal();
+  }
+
+  Future<void> _loadZoneNormal() async {
+    if (r.zoneMinutes.length != 5) return;
+    final ranges = await loadZoneNormalRanges(a.typeKey, excludeSessionId: r.sessionId);
+    if (mounted && ranges != null) {
+      setState(() => _zoneNormal = ranges);
+    }
+  }
 
   @override
   void didUpdateWidget(covariant ActivitySummary old) {
@@ -850,6 +871,9 @@ class _ActivitySummaryState extends State<ActivitySummary> {
     if (!identical(old.result, widget.result)) {
       _rated = null;
       _rpeDismissed = false;
+      _selectedZone = null;
+      _zoneNormal = null;
+      _loadZoneNormal();
     }
   }
   Activity get a => r.activity;
@@ -1368,6 +1392,18 @@ class _ActivitySummaryState extends State<ActivitySummary> {
       ],
       const SizedBox(height: S.x5),
       ..._definingObject(c, p),
+      // TAKT: Herzfrequenz-Kurve direkt in der Übersicht zeigen, auch wenn
+      // der Archetyp (z. B. Gehen/Laufen/Radfahren/Kraft) sonst ein anderes
+      // Hauptobjekt hat und die Kurve bisher nur unter „Grafiken“ lag.
+      if (TaktLook.on(c) &&
+          !_definingShowsHr(c) &&
+          r.hr.length >= 2) ...[
+        const SizedBox(height: S.x5),
+        Surface(key: const ValueKey('takt-overview-hr'), child: _hrFrame(p)),
+      ],
+      // TAKT: Zonen direkt unter der Pulskurve, damit Antippen einer Zone
+      // die Hervorhebung in der Kurve unmittelbar sichtbar macht.
+      if (TaktLook.on(c)) ..._zoneSection(p),
       const SizedBox(height: S.x5),
       SessionStats(r),
       // TS-09 — directly under the measurements, because that is what it is
@@ -1380,10 +1416,19 @@ class _ActivitySummaryState extends State<ActivitySummary> {
       ..._body(c, p),
       // Zones belong to any session that banked a split — a lift and a yoga
       // class have heart-rate zones too.
-      ..._zoneSection(p),
+      if (!TaktLook.on(c)) ..._zoneSection(p),
       const SizedBox(height: S.x5),
       _basisNote(p),
     ];
+  }
+
+  bool _definingShowsHr(BuildContext c) {
+    if (arch == Arch.match || arch == Arch.basic) return true;
+    if (arch == Arch.flow && thermal) return true;
+    if (TaktLook.on(c) && arch == Arch.route && r.route.length < 2 && r.hr.length >= 2) {
+      return true;
+    }
+    return false;
   }
 
   /// What the numbers on this screen were made of. The calorie sentence is
@@ -1511,6 +1556,11 @@ class _ActivitySummaryState extends State<ActivitySummary> {
     switch (arch) {
       case Arch.route:
         if (r.route.length < 2) {
+          // TAKT: Ohne GPS-Route (z. B. erkanntes Gehen/Radfahren) direkt die
+          // Herzfrequenz-Kurve zeigen statt „Keine Route“.
+          if (TaktLook.on(c) && r.hr.length >= 2) {
+            return [Surface(key: const ValueKey('takt-overview-hr'), child: _hrFrame(p))];
+          }
           return [
             // No `fix`: there is no "how route recording works" screen, and
             // StatusCard paints any fix string as a blue call to action —
@@ -1929,6 +1979,17 @@ class _ActivitySummaryState extends State<ActivitySummary> {
       while (pad && hr.length > want && want > 1 && hr.last == null) {
         hr = hr.sublist(0, hr.length - 1);
       }
+      ({double lo, double? hi, Color color})? zoneHighlight;
+      if (_selectedZone != null &&
+          r.zoneLowerBpm != null &&
+          r.zoneLowerBpm!.length == 5) {
+        final zi = _selectedZone!;
+        zoneHighlight = (
+          lo: r.zoneLowerBpm![zi].toDouble(),
+          hi: zi < 4 ? r.zoneLowerBpm![zi + 1].toDouble() : null,
+          color: ZoneRows.cols(p)[zi],
+        );
+      }
       return TaktHrScrub(
         hr: hr,
         t0: pad ? s0 : (r.hrFrom ?? r.start),
@@ -1936,6 +1997,7 @@ class _ActivitySummaryState extends State<ActivitySummary> {
         height: height,
         xLabels: [l?.activitySummaryStart ?? 'Start', hms(r.duration)],
         footnote: note.isEmpty ? null : note.join(' '),
+        highlightZone: zoneHighlight,
       );
     }
     return ChartFrame(
@@ -1955,13 +2017,25 @@ class _ActivitySummaryState extends State<ActivitySummary> {
   }
 
   /// The zone split: one row per zone with its range and minutes.
-  Widget _zoneFrame(P p) => ZoneRows(
-        r.zoneMinutes,
-        lowerBpm: r.zoneLowerBpm,
-        title: AppLocalizations.of(context)?.activitySummaryTimeInZonesTitle ??
-            'Time in zones',
-        footnote: zonesWhy(r.zoneSource, r.zoneMaxHr, AppLocalizations.of(context)),
-      );
+  Widget _zoneFrame(P p) {
+    final canHighlight = TaktLook.on(context) &&
+        r.hr.length >= 2 &&
+        r.zoneLowerBpm != null &&
+        r.zoneLowerBpm!.length == 5;
+    return ZoneRows(
+      r.zoneMinutes,
+      lowerBpm: r.zoneLowerBpm,
+      title: AppLocalizations.of(context)?.activitySummaryTimeInZonesTitle ??
+          'Time in zones',
+      footnote: zonesWhy(r.zoneSource, r.zoneMaxHr, AppLocalizations.of(context)),
+      selectedZone: canHighlight ? _selectedZone : null,
+      onSelectZone: canHighlight
+          ? (i) => setState(() => _selectedZone = _selectedZone == i ? null : i)
+          : null,
+      hrSeries: canHighlight ? r.hr : null,
+      normalRanges: TaktLook.on(context) ? _zoneNormal : null,
+    );
+  }
 
   // ─────────── ARCHETYPE BODY ───────────
   List<Widget> _body(BuildContext c, P p) {

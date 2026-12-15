@@ -90,6 +90,11 @@ String? nextDayLabel(String dayId) {
 /// - Zwischen 00:00 und 12:00 Uhr, solange die neue Nacht noch nicht vorbei ist
 ///   und für gestern ([calYesterday]) Daten vorliegen, bleibt [calYesterday]
 ///   der aktive Tag (kein Reset um Mitternacht).
+/// Ab dieser Ortszeit-Stunde gilt beim Öffnen ohne abgeschlossene Nacht
+/// bereits der neue Kalendertag als aktiver Tag (angelehnt an
+/// `kMorningSheetFromHour`, damit der Vortag morgens nicht als „Heute“ hängt).
+const int kWakeDayCutoffHour = 5;
+
 String resolveActiveTaktDay({
   required DateTime now,
   required List<String> availableDays,
@@ -101,7 +106,7 @@ String resolveActiveTaktDay({
   if (todayHasSleep && !nightInProgress) return calToday;
   final calYesterday = dayLabelBefore(calToday, 1);
   if (calYesterday != null &&
-      now.hour < 12 &&
+      now.hour < kWakeDayCutoffHour &&
       (availableDays.contains(calYesterday) || yesterdayHasData)) {
     return calYesterday;
   }
@@ -459,7 +464,10 @@ Future<TaktDayLoaded> loadTaktDay(
   final status = todayBundle['status'];
   final recoveryState =
       status is Map ? status['recovery_state']?.toString() : null;
-  final nightInProgress = recoveryState == 'night_in_progress';
+  final sleepSrc = todaySleep['sleep_source']?.toString();
+  final userConfirmedSleep = sleepSrc == 'manual' || sleepSrc == 'confirmed';
+  final nightInProgress =
+      !userConfirmedSleep && recoveryState == 'night_in_progress';
   final todayHasSleep = isActuallyTodaySleep &&
       (todaySleep['duration_min'] != null || todaySleep['wake_ts'] != null);
 
@@ -478,7 +486,7 @@ Future<TaktDayLoaded> loadTaktDay(
   final days = <String>[
     if (!rawDays.contains(activeDay)) activeDay,
     ...rawDays,
-  ];
+  ]..sort((a, b) => b.compareTo(a));
   final dayId = (selectedDay != null && days.contains(selectedDay))
       ? selectedDay
       : (selectedDay ?? activeDay);
@@ -512,9 +520,16 @@ Future<TaktDayLoaded> loadTaktDay(
     // Morgen-Sync-Fix: Wenn `getToday()` wegen der 60-Minuten-Frist noch
     // `showing_prior_overnight` meldet, die heutige Nacht aber schon berechnet
     // ist, übernehmen wir Schlaf, Erholung und Ruhepuls sofort aus `calToday`.
+    // Ein vorläufiges (`provisional`), vom Nutzer noch nicht bestätigtes
+    // Schlaffenster bleibt dabei `provisional`, damit der Hinweis/Bestätigungs-
+    // Balken sichtbar bleibt statt voreilig als endgültig zu gelten.
+    final isProvisional =
+        !userConfirmedSleep && data.recoveryState == 'provisional';
     if (todayHasSleep &&
         !nightInProgress &&
-        (data.sleepMin.value == null || data.readiness.value == null)) {
+        (data.sleepMin.value == null ||
+            data.readiness.value == null ||
+            (userConfirmedSleep && data.recoveryState == 'provisional'))) {
       final overview = await _softMap(() => repo.getDayOverview(calToday));
       final freshReadiness = metricOf(overview['readiness']);
       final freshRhr = metricOf(overview['resting_hr']);
@@ -524,7 +539,7 @@ Future<TaktDayLoaded> loadTaktDay(
         dayId: calToday,
         readiness: freshReadiness.value != null ? freshReadiness : data.readiness,
         absentDiag: freshReadiness.value != null ? null : data.absentDiag,
-        recoveryState: 'final',
+        recoveryState: isProvisional ? 'provisional' : 'final',
         rhr: freshRhr.value != null ? freshRhr : data.rhr,
         strain: data.strain,
         steps: data.steps,
@@ -572,6 +587,39 @@ Future<TaktDayLoaded> loadTaktDay(
       dayId != calToday;
 
   if (!needsWakeAdjust) {
+    // TAKT: Auch ohne abgeschlossene Nacht sollen die heutigen Live-Schritte
+    // (z. B. Handy-Schrittzähler) sofort auf Heute erscheinen, nicht erst beim
+    // Tippen auf die Schritte-Kachel.
+    if (dayId == calToday && data.steps.value == null) {
+      final liveStepsMap = await _softMap(() => repo.getDaySteps(dayId));
+      final liveTotal = (liveStepsMap['total'] as num?)?.toInt();
+      if (liveTotal != null && liveTotal > 0) {
+        data = HomeData(
+          name: data.name,
+          dayId: data.dayId ?? dayId,
+          heldOverNight: data.heldOverNight,
+          illnessState: data.illnessState,
+          illnessDay: data.illnessDay,
+          illnessZ: data.illnessZ,
+          readiness: data.readiness,
+          absentDiag: data.absentDiag,
+          recoveryState: data.recoveryState,
+          readinessUpdate: data.readinessUpdate,
+          drivers: data.drivers,
+          strain: data.strain,
+          sleepMin: data.sleepMin,
+          rhr: data.rhr,
+          steps: Metric.parse({'value': liveTotal, 'unit': 'steps'}),
+          calories: data.calories,
+          caloriesTotal: data.caloriesTotal,
+          stepGoal: data.stepGoal == 0 ? _kDefaultStepGoal : data.stepGoal,
+          sleepNeedMin: data.sleepNeedMin,
+          bedtime: data.bedtime,
+          strainTarget: data.strainTarget,
+          insightsStale: data.insightsStale,
+        );
+      }
+    }
     return TaktDayLoaded(
       dayId: dayId,
       activeDayId: activeDay,

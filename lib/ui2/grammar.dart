@@ -2199,12 +2199,23 @@ class Pill extends StatelessWidget {
             const SizedBox(width: S.x1),
           ],
           Flexible(
-            child: Text(
-              text,
-              style: F.cap.copyWith(color: ink, fontWeight: FontWeight.w600),
-              maxLines: wrap ? null : 1,
-              overflow: wrap ? TextOverflow.visible : TextOverflow.ellipsis,
-            ),
+            child: TaktLook.on(c) && RegExp(r'\d').hasMatch(text)
+                ? taktDodge(
+                    c,
+                    Text(
+                      text,
+                      style: F.cap.copyWith(color: ink, fontWeight: FontWeight.w600),
+                      maxLines: wrap ? null : 1,
+                      overflow: wrap ? TextOverflow.visible : TextOverflow.ellipsis,
+                    ),
+                    line: true,
+                  )
+                : Text(
+                    text,
+                    style: F.cap.copyWith(color: ink, fontWeight: FontWeight.w600),
+                    maxLines: wrap ? null : 1,
+                    overflow: wrap ? TextOverflow.visible : TextOverflow.ellipsis,
+                  ),
           ),
         ],
       ),
@@ -2236,7 +2247,18 @@ class BigButton extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     final p = P.of(c);
-    final ink = soft ? p.on(color) : p.inkOnFill;
+    final takt = TaktLook.on(c);
+    final ink = takt
+        ? (soft ? (color == C.red ? p.on(C.red) : p.ink) : p.inkOnFill)
+        : (soft ? p.on(color) : p.inkOnFill);
+    final softBorder = color == C.red ? p.on(C.red).withValues(alpha: 0.45) : p.line;
+    final solidFill = p.fill(takt && color == C.green ? C.orange : color);
+    final text = Text(
+      label,
+      style: F.head.copyWith(color: ink),
+      textAlign: TextAlign.center,
+      maxLines: 2,
+    );
     return Pressable(
       onTap: onTap,
       semanticLabel: label,
@@ -2247,11 +2269,29 @@ class BigButton extends StatelessWidget {
         width: double.infinity,
         padding: const EdgeInsets.symmetric(horizontal: S.x4, vertical: S.x3),
         alignment: Alignment.center,
-        decoration: BoxDecoration(
-          color: soft ? p.wash(color) : p.fill(color),
-          borderRadius: R.rMd,
-          boxShadow: soft ? null : p.el(2),
-        ),
+        decoration: takt
+            ? BoxDecoration(
+                color: soft ? p.card : solidFill,
+                borderRadius: R.rSm,
+                border: soft
+                    ? Border(
+                        top: BorderSide(color: softBorder),
+                        left: BorderSide(color: softBorder),
+                        right: BorderSide(color: softBorder),
+                        bottom: BorderSide(color: softBorder, width: 3),
+                      )
+                    : Border(
+                        bottom: BorderSide(
+                          color: p.ink.withValues(alpha: 0.25),
+                          width: 3,
+                        ),
+                      ),
+              )
+            : BoxDecoration(
+                color: soft ? p.wash(color) : p.fill(color),
+                borderRadius: R.rMd,
+                boxShadow: soft ? null : p.el(2),
+              ),
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -2265,12 +2305,9 @@ class BigButton extends StatelessWidget {
               const SizedBox(width: S.x2),
             ],
             Flexible(
-              child: Text(
-                label,
-                style: F.head.copyWith(color: ink),
-                textAlign: TextAlign.center,
-                maxLines: 2,
-              ),
+              child: takt && RegExp(r'\d').hasMatch(label)
+                  ? taktDodge(c, text, line: true)
+                  : text,
             ),
           ],
         ),

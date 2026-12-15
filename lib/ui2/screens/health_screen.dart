@@ -3,6 +3,7 @@ import '../../takt/health/body_age.dart';
 import '../../takt/health/body_age_view.dart';
 import '../../takt/health/takt_health_views.dart';
 import '../../takt/journal/journal_tab.dart';
+import '../../takt/plans/training_tab.dart';
 import '../../takt/look.dart';
 import '../../l10n/display_text.dart';
 // HEALTH — observation-oriented. "What is happening, what is changing, is
@@ -609,14 +610,15 @@ class _HealthScreenState extends State<HealthScreen> with RevisionReload {
         l?.healthTabLabs ?? 'Labs',
       ];
 
-  /// TAKT (Feature 13, J26): the Takt bar has three tabs:
-  /// Overview (0), Vitals (3), Journal (5). Explore and Labs are removed.
-  static const _taktOrder = [0, 3, 5];
+  /// TAKT (Feature 13, J26 & Feature 18): the Takt bar has four tabs:
+  /// Overview (0), Vitals (3), Journal (5), Training (6). Explore and Labs are removed.
+  static const _taktOrder = [0, 3, 5, 6];
 
   List<String> _taktTabsOf(AppLocalizations? l) => [
         l?.healthTabOverview ?? 'Overview',
         l?.healthTabVitals ?? 'Vitals',
         'Journal',
+        'Training',
       ];
 
   late int _tab = widget.tab;
@@ -818,6 +820,7 @@ class _HealthScreenState extends State<HealthScreen> with RevisionReload {
           2 => takt ? _overview(c, d) : _trends(c, d),
           3 => takt ? _taktVitals(d) : _vitals(c, d),
           5 => const JournalTab(), // TAKT (Feature 13, J26): Journal tab
+          6 => const TaktTrainingTab(), // TAKT (Feature 18): Training & Pläne
           _ => _labs(c),
         },
     ]);

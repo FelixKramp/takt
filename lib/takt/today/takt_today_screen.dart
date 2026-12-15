@@ -40,13 +40,17 @@ import '../update_check.dart';
 import 'activity_items.dart';
 import 'activity_list.dart';
 import 'auto_confirm.dart';
+import 'band_status_banner.dart';
 import 'day_pulse.dart';
 import 'dial_ring.dart';
 import '../battery/battery.dart';
 import '../battery/battery_detail.dart';
 import '../battery/load_recovery_week.dart';
+import '../claude/claude_screen.dart' show shareWeek;
+import '../claude/week_prompt.dart';
 import '../header.dart';
 import 'freshness.dart';
+import 'intake_card.dart';
 import 'minute_tick.dart';
 import 'pulse_display.dart';
 import 'visibility.dart';
@@ -88,8 +92,11 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
   DayPulseData _dayPulse = const DayPulseData();
   DayStressAnalysis? _dayStress;
   double? _dayStrainPeak;
+  int? _wakeSec;
+  bool _confirmingWake = false;
   bool _wasBusy = false;
   bool _morningSheetOpen = false;
+  final Map<String, int> _autoConfirmTickThrough = {};
   final _scroll = ScrollController();
 
   @override
@@ -127,10 +134,18 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
 
   void _toTop() {
     if (_scroll.hasClients) _scroll.jumpTo(0);
+    if (_selectedDay != null) {
+      setState(() => _selectedDay = null);
+      reload();
+    }
+    unawaited(_checkAndShowMorningSheet(null, taktNow()));
   }
 
   void _onVisible() {
-    if (taktTodayVisible.value) _syncIfDue();
+    if (!taktTodayVisible.value) return;
+    _syncIfDue();
+    reload();
+    unawaited(_checkAndShowMorningSheet(null, taktNow()));
   }
 
   void _syncIfDue() {
@@ -142,15 +157,51 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
   }
 
   /// Prüft bei jedem Minutentick, ob ein neuer Kalendertag oder Wachtag
-  /// begonnen hat.
+  /// begonnen hat — oder ob eine offene Aktivitätserkennung gerade ihre
+  /// 30-Minuten-Frist erreicht hat und nun bestätigt werden kann.
   void _onTick() {
-    if (_day != todayLabel()) reload();
+    if (!mounted) return;
+    final now = taktNow();
+    final calToday = todayLabel(now);
+    final nowSec = now.millisecondsSinceEpoch ~/ 1000;
+    final app = context.read<AppState>();
+    final throughSec = app.lastRecordAt != null
+        ? app.lastRecordAt!.millisecondsSinceEpoch ~/ 1000
+        : null;
+    final busy = app.syncingNow || app.deriving || app.derivePending;
+    final newlyReady = <String>[];
+    if (!busy && throughSec != null) {
+      for (final i in _items) {
+        final s = i.suggestion;
+        if (s == null || i.strain != null) continue;
+        final settledAt = (i.endTs ?? s.endTs) + kSettleSeconds;
+        if (nowSec >= settledAt &&
+            throughSec >= settledAt &&
+            _autoConfirmTickThrough[s.id] != throughSec) {
+          newlyReady.add(s.id);
+        }
+      }
+      for (final id in newlyReady) {
+        _autoConfirmTickThrough[id] = throughSec;
+      }
+    }
+    if (_day != calToday ||
+        (_activeDay != null &&
+            _activeDay != calToday &&
+            now.hour >= kWakeDayCutoffHour) ||
+        newlyReady.isNotEmpty) {
+      reload();
+    }
+    if (now.hour >= kMorningSheetFromHour) {
+      unawaited(_checkAndShowMorningSheet(null, now));
+    }
   }
 
   bool _dayLoading = false;
 
   void _selectDay(String day) {
-    final active = _activeDay ?? todayLabel();
+    final calToday = _day ?? todayLabel(taktNow());
+    final active = _activeDay ?? calToday;
     setState(() {
       _selectedDay = day == active ? null : day;
       _dayLoading = true;
@@ -183,6 +234,7 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
           activityByName(s.sport)?.typeKey ??
           'other';
       final now = taktNow();
+      final calToday = todayLabel(now);
       final left = await autoConfirmWorkouts(
         pending: repo.pendingActivities,
         confirm: (s) => repo.confirmActivity(s, workoutType: sportOf(s)),
@@ -192,7 +244,7 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
         now: now,
       );
       final loaded = await loadTaktDay(repo, selectedDay: _selectedDay, now: now, l: l);
-      final isActive = loaded.dayId == loaded.activeDayId;
+      final isActive = loaded.dayId == loaded.activeDayId || loaded.dayId == calToday;
       unawaited(_loadStress(loaded.dayId));
       // W26: Lade den Schlafscore nur EINMAL für den tatsächlich bestimmten Tag:
       _loadSleepScore(wantDay: loaded.dayId, updateTabBand: isActive);
@@ -233,6 +285,7 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
         _data = loaded.data;
         _hrv = loaded.hrv;
         _dayStrainPeak = loaded.strainPeak;
+        _wakeSec = isActive ? loaded.window.wakeSec : null;
         _dayPulse = dayPulse;
         _items = todayActivities(
           workouts,
@@ -242,8 +295,13 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
           fromSec: loaded.window.fromSec,
           toSec: loaded.window.toSec,
         );
+        final pendingIds = {
+          for (final i in _items)
+            if (i.suggestion != null) i.suggestion!.id,
+        };
+        _autoConfirmTickThrough.removeWhere((id, _) => !pendingIds.contains(id));
       });
-      unawaited(_checkAndShowMorningSheet(loaded, now));
+      unawaited(_checkAndShowMorningSheet(loaded, now).then((_) => _checkWeekPrompt()));
     } catch (_) {
       if (mounted) setState(() => _dayLoading = false);
     }
@@ -251,12 +309,14 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
 
   /// Prüft, ob das Morgenblatt automatisch eingeblendet werden soll (J1, J7, J21, J22, J25).
   Future<void> _checkAndShowMorningSheet(TaktDayLoaded? loaded, DateTime now) async {
-    if (_morningSheetOpen || !mounted || _selectedDay != null) return;
+    final calToday = todayLabel(now);
+    final browsingPastDay = _selectedDay != null && _selectedDay != calToday;
+    if (_morningSheetOpen || !mounted || browsingPastDay || !taktTodayVisible.value) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
     // Sofort belegen: Start, Wiederöffnen und fertiges Laden prüfen
     // gleichzeitig, das Blatt darf trotzdem nur einmal kommen.
     _morningSheetOpen = true;
     try {
-      final calToday = todayLabel(now);
       final calYesterday = dayLabelBefore(calToday, 1);
       if (calYesterday == null) return;
 
@@ -315,6 +375,24 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
     }
   }
 
+  /// Feature 16: sonntags das Blatt zum Teilen der Woche. Teilt sich die Sperre
+  /// mit dem Morgenblatt, nie beide zugleich.
+  Future<void> _checkWeekPrompt() async {
+    if (_morningSheetOpen || !mounted || _selectedDay != null || !taktTodayVisible.value) return;
+    if (ModalRoute.of(context)?.isCurrent == false) return;
+    final now = taktNow();
+    if (!WeekPrompt.due(now)) return;
+    _morningSheetOpen = true;
+    try {
+      WeekPrompt.markAsked(now);
+      await showWeekPrompt(context, onShare: () async {
+        if (mounted) await shareWeek(context);
+      });
+    } finally {
+      _morningSheetOpen = false;
+    }
+  }
+
   /// Wann der Tag, an dem das Training endete, zuletzt vollständig gerechnet
   /// wurde. Teilergebnisse zählen nicht.
   Future<DateTime?> _derivedAt(ActivitySuggestion s) async {
@@ -328,16 +406,16 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
   /// Feature 08, T1: Übersicht des Trainings, sonst die Sportart-Wahl (T2).
   Future<void> _openWorkout(ActivityItem item) async {
     // Ein zweiter Tipp während des Ladens öffnet nichts doppelt (Prüfung 08).
-    if (_opening) return;
-    _opening = true;
+    if (_openingId != null) return;
+    setState(() => _openingId = item.id);
     try {
       await _openWorkoutOnce(item);
     } finally {
-      _opening = false;
+      if (mounted) setState(() => _openingId = null);
     }
   }
 
-  bool _opening = false;
+  String? _openingId;
 
   Future<void> _openWorkoutOnce(ActivityItem item) async {
     final app = context.read<AppState>();
@@ -395,7 +473,48 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
     if (mounted) await _load();
   }
 
+  /// Bestätigt eine offene Erkennung sofort, wenn das Training bereits vorbei
+  /// ist — so wird die Belastung direkt ohne 30-Min-Wartezeit berechnet.
+  Future<void> _confirmWorkoutNow(ActivityItem item) async {
+    final s = item.suggestion;
+    if (s == null || _openingId != null) return;
+    final app = context.read<AppState>();
+    if (app.syncingNow) return;
+    final repo = repoOf(context);
+    if (repo == null) return;
+    setState(() => _openingId = item.id);
+    var failed = false;
+    try {
+      await repo.confirmActivity(s, workoutType: item.type);
+      if (mounted) bumpInsights(context);
+    } catch (_) {
+      failed = true;
+    }
+    try {
+      if (mounted) await _load();
+    } finally {
+      if (mounted) {
+        setState(() {
+          if (_openingId == item.id) _openingId = null;
+        });
+        if (failed) {
+          final de = Localizations.localeOf(context).languageCode == 'de';
+          ScaffoldMessenger.maybeOf(context)?.showSnackBar(
+            SnackBar(
+              content: Text(
+                de
+                    ? 'Konnte gerade nicht gespeichert werden — gleich nochmal versuchen.'
+                    : 'Could not save right now — try again shortly.',
+              ),
+            ),
+          );
+        }
+      }
+    }
+  }
+
   Future<void> _discard(ActivityItem item) async {
+    if (_openingId != null) return;
     final repo = repoOf(context);
     if (repo == null) return;
     final s = item.suggestion;
@@ -533,6 +652,76 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
     if (mounted) await _load();
   }
 
+  /// TAKT 27.11.: Der Batterie-Balken bestätigt die erkannte Nacht direkt.
+  /// Eine bestätigte Nacht gilt sofort als fertig (`recoveryStateOf`), die
+  /// Batterie wird also gleich gerechnet statt erst 30 Minuten nach dem
+  /// Aufwachen. Vorher öffnete der Tipp den Schlaf-Screen, der bei einer
+  /// normal erkannten Nacht nur „Zeiten selbst setzen“ anbot.
+  Future<void> _confirmWake() async {
+    if (_confirmingWake) return;
+    final app = context.read<AppState>();
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    final de = Localizations.localeOf(context).languageCode == 'de';
+    // Mitten im Sync endet die Nacht noch beim letzten angekommenen Wert.
+    // Das jetzt zu bestätigen, würde sie abschneiden.
+    if (app.syncingNow) {
+      messenger?.showSnackBar(SnackBar(
+        content: Text(de
+            ? 'Das Band synct noch. Gleich nochmal tippen.'
+            : 'The band is still syncing. Tap again in a moment.'),
+      ));
+      return;
+    }
+    final day = _day ?? todayLabel(taktNow());
+    final wake = _wakeSec;
+    setState(() => _confirmingWake = true);
+    try {
+      await app.confirmSleep(day);
+    } on SleepCorrectionUnavailable {
+      if (mounted) setState(() => _confirmingWake = false);
+      if (mounted) {
+        await _push(taktRingTarget(HomeRingKind.sleep, day: _selectedDay ?? _activeDay));
+      }
+      return;
+    } catch (_) {
+      if (mounted) setState(() => _confirmingWake = false);
+      messenger?.showSnackBar(SnackBar(
+        content: Text(de
+            ? 'Batterie ließ sich nicht berechnen.'
+            : 'Could not calculate the battery.'),
+      ));
+      return;
+    }
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    setState(() => _confirmingWake = false);
+    final at = wake == null
+        ? null
+        : formatClockMinute(() {
+            final t = DateTime.fromMillisecondsSinceEpoch(wake * 1000);
+            return t.hour * 60 + t.minute;
+          }());
+    // Nur „berechnet“ sagen, wenn die Batterie wirklich dasteht. Ein
+    // gescheiterter Rechenlauf wird in `confirmSleep` nur geloggt.
+    final ready = _data.readiness.value != null;
+    final since = de ? 'Wach seit ${at ?? '–'} bestätigt' : 'Awake since ${at ?? '–'} confirmed';
+    messenger?.showSnackBar(SnackBar(
+      content: Text(ready
+          ? (de ? '$since, Batterie berechnet.' : '$since, battery calculated.')
+          : (de ? '$since. Batterie kommt gleich.' : '$since. Battery is on its way.')),
+      action: SnackBarAction(
+        label: de ? 'Rückgängig' : 'Undo',
+        onPressed: () async {
+          try {
+            await app.clearSleepOverride(day);
+          } catch (_) {}
+          if (mounted) await _load();
+        },
+      ),
+    ));
+  }
+
   Future<void> _refresh() async {
     final app = context.read<AppState>();
     if (app.isPaired) {
@@ -558,10 +747,12 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
       });
     }
     _wasBusy = busy;
-    final activeDay = _activeDay ?? todayLabel();
+    final calToday = _day ?? todayLabel(taktNow());
+    final activeDay = _activeDay ?? calToday;
     final shownDay = _selectedDay ?? activeDay;
-    final isToday = shownDay == activeDay;
-    final activeDt = DateTime.parse(activeDay);
+    final isToday = shownDay == activeDay || shownDay == calToday;
+    final shownDt = DateTime.parse(shownDay);
+    final activeDt = isToday ? shownDt : DateTime.parse(activeDay);
     final peaks = {
       ..._peaks,
       if (isToday && _dayStrainPeak != null)
@@ -570,72 +761,85 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
     // Alles, was den Provider liest, vor dem Builder (nur in build erlaubt).
     final lastData = lastDataAtOf(c);
     final deriving = derivingOf(c);
-    final watch = isToday ? bodyWatchOf(c, _data, activeDay) : null;
+    final watch = isToday ? bodyWatchOf(c, _data, isToday ? shownDay : activeDay) : null;
     return RefreshIndicator(
       onRefresh: _refresh,
       child: ValueListenableBuilder<List<TodaySection>>(
         valueListenable: TodayOrder.current,
-        builder: (_, order, _) => TaktTodayView(
-          order: order,
-          onArrange: () => _push(const TodayArrangeScreen()),
-          scroll: _scroll,
-          data: _data,
-          hrv: _hrv,
-          sleepScore: _sleepScore,
-          tonight: isToday ? _tonight : null,
-          hrvLast: isToday ? _hrvLast : null,
-          rhrLast: isToday ? _rhrLast : null,
-          strainPeak: _dayStrainPeak ?? _peaks[DateTime.parse(shownDay)],
-          dayStepper: _availableDays.length > 1
-              ? TaktDayStepper(
-                  key: const ValueKey('takt-today-stepper'),
-                  day: shownDay,
-                  days: _availableDays,
-                  labelOf: (d, de) =>
-                      d == activeDay ? (de ? 'Heute' : 'Today') : dayShortLabel(d, de),
-                  onDay: _selectDay,
-                )
-              : null,
-          week: _weekRecovery.isEmpty && _weekStrain.isEmpty
-              ? null
-              : batteryWeek(
-                  recovery: _weekRecovery,
-                  strain: _weekStrain,
-                  today: activeDt,
-                  // Wie der Ring: in der Nacht noch keine Ladung (B1).
-                  todayMorning: !isToday || _data.recoveryState == 'night_in_progress'
-                      ? null
-                      : _data.readiness.value?.toDouble(),
-                  todayStrain: isToday ? _data.strain.value?.toDouble() : null,
-                  peaks: peaks,
-                ),
-          items: _items,
-          lastData: lastData,
-          syncing: syncing || deriving,
-          pulse: isToday
-              ? PulseDisplay(
-                  onTap: () => _push(
-                    TaktPulseDetail(
-                      initialDay: shownDay,
-                      activeDay: activeDay,
-                      days: _availableDays,
-                    ),
+        builder: (_, order, _) => ValueListenableBuilder<Set<TodaySection>>(
+          valueListenable: TodayOrder.hidden,
+          builder: (_, hidden, _) => TaktTodayView(
+            order: order,
+            hidden: hidden,
+            onArrange: () => _push(const TodayArrangeScreen()),
+            scroll: _scroll,
+            data: _data,
+            hrv: _hrv,
+            sleepScore: _sleepScore,
+            tonight: isToday ? _tonight : null,
+            hrvLast: isToday ? _hrvLast : null,
+            rhrLast: isToday ? _rhrLast : null,
+            strainPeak: _dayStrainPeak ?? _peaks[DateTime.parse(shownDay)],
+            dayStepper: _availableDays.length > 1
+                ? TaktDayStepper(
+                    key: const ValueKey('takt-today-stepper'),
+                    day: shownDay,
+                    days: _availableDays,
+                    labelOf: (d, de) =>
+                        d == calToday ? (de ? 'Heute' : 'Today') : dayShortLabel(d, de),
+                    onDay: _selectDay,
+                  )
+                : null,
+            week: _weekRecovery.isEmpty && _weekStrain.isEmpty
+                ? null
+                : batteryWeek(
+                    recovery: _weekRecovery,
+                    strain: _weekStrain,
+                    today: activeDt,
+                    // Wie der Ring: in der Nacht noch keine Ladung (B1).
+                    todayMorning: !isToday || _data.recoveryState == 'night_in_progress'
+                        ? null
+                        : _data.readiness.value?.toDouble(),
+                    todayStrain: isToday ? _data.strain.value?.toDouble() : null,
+                    peaks: peaks,
                   ),
-                )
-              : TaktDayPulseCard(data: _dayPulse),
-          dayStress: _dayStress,
-          header: const ProfileAvatar(accent: C.domHome),
-          watch: watch,
-          loading: _dayLoading,
-          isToday: isToday,
-          onRing: (k) => _push(taktRingTarget(k, day: shownDay)),
-          onCard: (key) => _push(MetricDetail(key)),
-          onOpen: _openWorkout,
-          onTick: _onTick,
-          onDiscard: _discard,
-          onLog: () => _push(const LogWorkout()),
-          // Läuft schon ein Training, bringt die Leiste unten dorthin zurück.
-          onStart: workoutRunning ? null : _startWorkout,
+            items: _items,
+            busyActivityId: _openingId,
+            lastData: lastData,
+            syncing: syncing,
+            deriving: deriving,
+            wakeSec: isToday ? _wakeSec : null,
+            pulse: isToday
+                ? PulseDisplay(
+                    onTap: () => _push(
+                      TaktPulseDetail(
+                        initialDay: shownDay,
+                        activeDay: activeDay,
+                        days: _availableDays,
+                      ),
+                    ),
+                  )
+                : TaktDayPulseCard(data: _dayPulse),
+            dayStress: _dayStress,
+            water: TaktWaterCard(day: shownDay),
+            caffeine: TaktCaffeineCard(day: shownDay, isToday: isToday),
+            bandBanner: const TaktBandStatusBanner(),
+            header: const ProfileAvatar(accent: C.domHome),
+            watch: watch,
+            loading: _dayLoading,
+            isToday: isToday,
+            onRing: (k) => _push(taktRingTarget(k, day: shownDay)),
+            onConfirmWake: isToday ? _confirmWake : null,
+            confirmingWake: _confirmingWake,
+            onCard: (key) => _push(MetricDetail(key)),
+            onOpen: _openWorkout,
+            onConfirmNow: _confirmWorkoutNow,
+            onTick: _onTick,
+            onDiscard: _discard,
+            onLog: () => _push(const LogWorkout()),
+            // Läuft schon ein Training, bringt die Leiste unten dorthin zurück.
+            onStart: workoutRunning ? null : _startWorkout,
+          ),
         ),
       ),
     );
@@ -662,15 +866,21 @@ class TaktTodayView extends StatelessWidget {
     required this.pulse,
     this.hrv = Metric.empty,
     this.items = const [],
+    this.busyActivityId,
     this.lastData,
     this.syncing = false,
+    this.deriving = false,
+    this.wakeSec,
     this.header,
     this.watch,
     this.loading = false,
     this.isToday = true,
     this.onRing,
+    this.onConfirmWake,
+    this.confirmingWake = false,
     this.onCard,
     this.onOpen,
+    this.onConfirmNow,
     this.onDiscard,
     this.onLog,
     this.onStart,
@@ -684,13 +894,20 @@ class TaktTodayView extends StatelessWidget {
     this.strainPeak,
     this.dayStepper,
     this.dayStress,
+    this.water,
+    this.caffeine,
+    this.bandBanner,
     this.tonight,
     this.order = kDefaultTodayOrder,
+    this.hidden = const {},
     this.onArrange,
   });
 
   /// TAKT 14.11.: Reihenfolge der Abschnitte unter den Ringen.
   final List<TodaySection> order;
+
+  /// Ausgeblendete Abschnitte aus „Heute anordnen“.
+  final Set<TodaySection> hidden;
 
   /// Öffnet „Heute anordnen“. Null: kein Knopf.
   final VoidCallback? onArrange;
@@ -707,6 +924,13 @@ class TaktTodayView extends StatelessWidget {
 
   /// Optionaler Stressverlauf des gezeigten Tages.
   final DayStressAnalysis? dayStress;
+
+  /// Optionale Wasser- & Koffein-Karten für den gezeigten Tag.
+  final Widget? water;
+  final Widget? caffeine;
+
+  /// Optionaler Verbindungs- / Bluetooth-Hinweis ganz oben über den Ringen.
+  final Widget? bandBanner;
 
   final HomeData data;
   final bool loading;
@@ -727,13 +951,25 @@ class TaktTodayView extends StatelessWidget {
   final Metric hrv;
   final Widget pulse;
   final List<ActivityItem> items;
+  final String? busyActivityId;
   final DateTime? lastData;
   final bool syncing;
+  final bool deriving;
+  final int? wakeSec;
   final Widget? header;
   final List<Widget>? watch;
   final void Function(HomeRingKind)? onRing;
+
+  /// TAKT 27.11.: Antippen des Batterie-Balkens bestätigt den erkannten Schlaf
+  /// direkt, damit die Batterie sofort gerechnet wird. Null: der Balken öffnet
+  /// wie bisher den Schlaf-Screen.
+  final VoidCallback? onConfirmWake;
+
+  /// Die Bestätigung läuft gerade, der Balken zeigt „Wird berechnet…“.
+  final bool confirmingWake;
   final void Function(String)? onCard;
   final void Function(ActivityItem)? onOpen;
+  final void Function(ActivityItem)? onConfirmNow;
   final void Function(ActivityItem)? onDiscard;
   final VoidCallback? onLog;
   final VoidCallback? onStart;
@@ -798,7 +1034,9 @@ class TaktTodayView extends StatelessWidget {
                   builder: (_) => StripeDodge(
                     line: true,
                     child: Text(
-                      syncing ? t.syncing : freshnessText(lastData, now ?? taktNow(), t),
+                      (syncing || deriving)
+                          ? t.syncing
+                          : freshnessText(lastData, now ?? taktNow(), t),
                       key: const ValueKey('takt-status'),
                       textAlign: TextAlign.end,
                       style: F.cap.copyWith(color: p.ink2),
@@ -827,7 +1065,7 @@ class TaktTodayView extends StatelessWidget {
                     MinuteTick(
                       onTick: onTick,
                       builder: (_) {
-                        final status = syncing
+                        final status = (syncing || deriving)
                             ? t.syncing
                             : freshnessText(lastData, now ?? taktNow(), t);
                         final child = StripeDodge(
@@ -853,6 +1091,7 @@ class TaktTodayView extends StatelessWidget {
               if (header != null) ...[const SizedBox(width: S.x2), header!],
             ],
           ),
+        ?bandBanner,
         const SizedBox(height: S.x3),
         Row(
           key: const ValueKey('takt-rings'),
@@ -860,24 +1099,85 @@ class TaktTodayView extends StatelessWidget {
           children: [
             for (final r in rings)
               Expanded(
-                child: DialRing(
-                  r,
-                  color: colors[r.kind]!,
-                  onTap: onRing == null ? null : () => onRing!(r.kind),
-                ),
+                child: () {
+                  final morningFrac = r.kind == HomeRingKind.recovery && !loading
+                      ? batteryMorningFrac(effectiveData)
+                      : null;
+                  final liquidFrac = r.kind == HomeRingKind.recovery &&
+                          morningFrac != null &&
+                          r.measured &&
+                          !r.calibrating
+                      ? r.frac
+                      : null;
+                  final extra = morningFrac != null
+                      ? t.batteryOf((morningFrac * 100).round())
+                      : null;
+                  if (r.kind == HomeRingKind.recovery) {
+                    return TaktLiquidDialRing(
+                      r,
+                      color: colors[r.kind]!,
+                      onTap: onRing == null ? null : () => onRing!(r.kind),
+                      liquidFrac: liquidFrac,
+                      peakFrac: morningFrac,
+                      extraSemantics: extra,
+                    );
+                  }
+                  return DialRing(
+                    r,
+                    color: colors[r.kind]!,
+                    onTap: onRing == null ? null : () => onRing!(r.kind),
+                  );
+                }(),
               ),
           ],
         ),
-        for (final g in gaps.take(1)) ...[
-          const SizedBox(height: S.x2),
-          StripeDodge(
-            line: true,
-            child: Text(g, style: F.cap.copyWith(color: p.ink2)),
-          ),
-        ],
+        MinuteTick(
+          builder: (_) {
+            final wait = loading
+                ? null
+                : batteryWaitStatus(
+                    data: effectiveData,
+                    isToday: isToday,
+                    now: now ?? taktNow(),
+                    wakeSec: wakeSec,
+                    syncing: syncing,
+                    deriving: deriving,
+                  );
+            if (wait != null) {
+              return Padding(
+                padding: const EdgeInsets.only(top: S.x3),
+                child: _BatteryWaitBar(
+                  status: wait,
+                  confirming: confirmingWake,
+                  // Mit erkannter Aufwachzeit bestätigt der Tipp den Schlaf
+                  // hier und die Batterie kommt sofort. Ohne Aufwachzeit gibt
+                  // es nichts zu bestätigen, dann geht es zum Schlaf-Screen,
+                  // wo man die Zeiten selbst setzt.
+                  direct: wakeSec != null && onConfirmWake != null,
+                  onConfirmSleep: confirmingWake || !wait.canConfirmSleep
+                      ? null
+                      : wakeSec != null && onConfirmWake != null
+                          ? onConfirmWake
+                          : onRing != null
+                              ? () => onRing!(HomeRingKind.sleep)
+                              : null,
+                ),
+              );
+            }
+            if (gaps.isEmpty) return const SizedBox.shrink();
+            return Padding(
+              padding: const EdgeInsets.only(top: S.x2),
+              child: StripeDodge(
+                line: true,
+                child: Text(gaps.first, style: F.cap.copyWith(color: p.ink2)),
+              ),
+            );
+          },
+        ),
         // TAKT 14.11.: Unter den Ringen in der Reihenfolge, die Felix gewählt
-        // hat (Heute anordnen). Kopf und Ringe bleiben oben.
+        // hat (Heute anordnen). Ausgeblendete Abschnitte werden übersprungen.
         for (final id in normalizeTodayOrder(order))
+          if (!hidden.contains(id))
           ...switch (id) {
             TodaySection.tonight => [
               if (tonight != null && !loading) ...[
@@ -932,6 +1232,18 @@ class TaktTodayView extends StatelessWidget {
                 ],
               ),
             ],
+            TodaySection.water => [
+              if (water != null) ...[
+                const SizedBox(height: S.x3),
+                KeyedSubtree(key: const ValueKey('takt-water'), child: water!),
+              ],
+            ],
+            TodaySection.caffeine => [
+              if (caffeine != null) ...[
+                const SizedBox(height: S.x3),
+                KeyedSubtree(key: const ValueKey('takt-caffeine'), child: caffeine!),
+              ],
+            ],
             TodaySection.stress => [
               if (dayStress != null && dayStress!.hasData) ...[
                 const SizedBox(height: S.x3),
@@ -948,7 +1260,13 @@ class TaktTodayView extends StatelessWidget {
                 child: ActivityList(
                   items: items,
                   isPastDay: !isToday,
+                  busyId: busyActivityId,
+                  lastData: lastData,
+                  syncing: syncing,
+                  deriving: deriving,
+                  now: now,
                   onOpen: onOpen,
+                  onConfirmNow: isToday ? onConfirmNow : null,
                   onDiscard: onDiscard,
                   onLog: onLog,
                   onStart: onStart,
@@ -1127,5 +1445,107 @@ Future<Widget?> taktWorkoutTarget(
     return r == null ? null : ActivitySummary(r, weightKg: weightKg);
   } catch (_) {
     return null;
+  }
+}
+
+/// Fortschrittsbalken unter den Ringen, solange die morgendliche Batterie noch
+/// auf die 30-Minuten-Wachbestätigung oder den Band-Sync wartet.
+class _BatteryWaitBar extends StatelessWidget {
+  const _BatteryWaitBar({
+    required this.status,
+    this.onConfirmSleep,
+    this.direct = false,
+    this.confirming = false,
+  });
+
+  final BatteryWaitStatus status;
+  final VoidCallback? onConfirmSleep;
+
+  /// Der Tipp rechnet die Batterie direkt (statt den Schlaf-Screen zu öffnen).
+  final bool direct;
+  final bool confirming;
+
+  @override
+  Widget build(BuildContext c) {
+    final p = P.of(c);
+    final de = Localizations.localeOf(c).languageCode == 'de';
+    final rem = status.remainingMin;
+    final rightLabel = confirming
+        ? (de ? 'Wird berechnet…' : 'Calculating…')
+        : rem != null && rem > 0
+        ? (de ? 'noch ~$rem Min' : '~$rem min left')
+        : status.syncing
+            ? (de ? 'Band synct…' : 'Syncing band…')
+            : (de ? 'Wird berechnet…' : 'Calculating…');
+
+    return Surface(
+      key: const ValueKey('takt-battery-wait'),
+      onTap: onConfirmSleep,
+      pad: const EdgeInsets.symmetric(horizontal: S.x3, vertical: S.x3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 8,
+                height: 8,
+                decoration: const BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: Pult.orange,
+                ),
+              ),
+              const SizedBox(width: S.x2),
+              Expanded(
+                child: Text(
+                  de ? 'Batterie wird berechnet' : 'Calculating battery',
+                  style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w700),
+                ),
+              ),
+              const SizedBox(width: S.x2),
+              StripeDodge(
+                line: true,
+                align: 1,
+                child: Text(
+                  rightLabel,
+                  key: const ValueKey('takt-battery-wait-eta'),
+                  style: F.cap.copyWith(
+                    color: Pult.orangeFor(p.dark),
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: S.x2),
+          ClipRRect(
+            borderRadius: R.rPill,
+            child: LinearProgressIndicator(
+              key: const ValueKey('takt-battery-wait-bar'),
+              value: status.progress,
+              minHeight: 6,
+              backgroundColor: p.track,
+              valueColor: const AlwaysStoppedAnimation<Color>(Pult.orange),
+            ),
+          ),
+          if (onConfirmSleep != null) ...[
+            const SizedBox(height: S.x2),
+            StripeDodge(
+              line: true,
+              child: Text(
+                direct
+                    ? (de
+                        ? 'Fertig nach 30 Min Wachzeit · Tippen, wenn du wach bist'
+                        : 'Ready after 30 min awake · Tap if you are up')
+                    : (de
+                        ? 'Tippen, um die Schlafzeiten zu setzen'
+                        : 'Tap to set your sleep times'),
+                style: F.over.copyWith(color: p.ink3),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
   }
 }

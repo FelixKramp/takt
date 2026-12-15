@@ -4,7 +4,7 @@
 //
 //   Dauer zu Bedarf  60 %  (Anteil am Bedarf zum Quadrat, bei 100 gedeckelt:
 //                           6 von 8 Std. → 56, 7 von 8 → 77)
-//   Effizienz        20 %  (85 % → 0, 98 % → 100, linear)
+//   Effizienz        20 %  (80 % → 0, 95 % → 100, linear)
 //   Regelmäßigkeit   20 %  (SRI 50 → 0, 100 → 100, linear)
 //
 // Änderung 2026-11-14: Vorher 50/25/25 mit Effizienz ab 70 % und SRI ab 0.
@@ -14,6 +14,9 @@
 //
 // Fehlt Effizienz oder Regelmäßigkeit, zählen die übrigen Teile anteilig
 // (C2). Ohne Dauer oder Bedarf gibt es keinen Score.
+//
+// Änderung 2026-11-17: Effizienz von 85–98 % auf 80–95 %. 87 % (normal, nur
+// unter Felix' Üblichem) gab 12 Punkte und las sich wie eine miserable Nacht.
 
 import 'package:flutter/foundation.dart';
 import 'dart:ui' show Color;
@@ -49,7 +52,7 @@ class NightScore {
 }
 
 const double kWDuration = 0.6, kWEfficiency = 0.2, kWRegularity = 0.2;
-const double kEffZero = 85, kEffFull = 98, kSriZero = 50;
+const double kEffZero = 80, kEffFull = 95, kSriZero = 50;
 
 double _clamp100(double v) => v < 0 ? 0 : (v > 100 ? 100 : v);
 

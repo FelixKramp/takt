@@ -154,6 +154,80 @@ class JournalConfig {
       max: 4.0,
       step: 1.0,
     ),
+    // Weitere Standard-Einträge (standardmäßig im Journal-Tab aktiv, nicht im
+    // Morgenblatt – dort bei Bedarf einzeln zuschaltbar).
+    JournalQuestion(
+      key: 'caffeine_late',
+      defaultLabel: 'Koffein nach 14 Uhr',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'late_meal',
+      defaultLabel: 'Spät gegessen',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'alcohol',
+      defaultLabel: 'Alkohol getrunken',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'hydration',
+      defaultLabel: 'Genug getrunken',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'magnesium',
+      defaultLabel: 'Magnesium genommen',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'creatine',
+      defaultLabel: 'Kreatin genommen',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'screen_bed',
+      defaultLabel: 'Bildschirm vorm Schlaf',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'stretching',
+      defaultLabel: 'Gedehnt / Mobility',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'cold_shower',
+      defaultLabel: 'Kalt geduscht',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'stressful_day',
+      defaultLabel: 'Stressiger Tag',
+      section: JournalSection.yesterday,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'sore_muscles',
+      defaultLabel: 'Muskelkater',
+      section: JournalSection.today,
+      showInSheet: false,
+    ),
+    JournalQuestion(
+      key: 'sick_feeling',
+      defaultLabel: 'Angeschlagen / krank',
+      section: JournalSection.today,
+      showInSheet: false,
+    ),
   ];
 
   static Future<JournalConfig> load() async {

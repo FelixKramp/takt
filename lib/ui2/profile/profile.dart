@@ -11,6 +11,8 @@
 
 import '../../takt/brand.dart' show kTaktNoReportUpload;
 import '../../takt/look.dart';
+import '../../takt/settings_style.dart'
+    show TaktProfileSummaryCard, TaktSetRow, showTaktOptionSheet;
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
@@ -66,6 +68,20 @@ class SetRow extends StatelessWidget {
 
   @override
   Widget build(BuildContext c) {
+    // TAKT: Ruhige Pult-Zeile ohne bunte Pastellkästen, mit Schaltpille & Streifenschutz.
+    if (TaktLook.on(c)) {
+      return TaktSetRow(
+        icon: icon,
+        glyph: glyph,
+        title: title,
+        sub: sub,
+        value: value,
+        danger: danger,
+        chevron: chevron,
+        trailing: trailing,
+        onTap: onTap,
+      );
+    }
     final p = P.of(c);
     final accent = danger ? C.red : color;
     return Pressable(
@@ -212,6 +228,17 @@ Future<void> _pickLanguage(BuildContext c) async {
   final p = P.of(c);
   final ctrl = c.read<LocaleController>();
   final options = <String?>[null, ...AppLocalizations.supportedLocales.map((l) => l.languageCode)];
+  if (TaktLook.on(c)) {
+    await showTaktOptionSheet<String?>(
+      c,
+      title: AppLocalizations.of(c)?.profileLanguage ?? 'Language',
+      options: options,
+      selected: ctrl.code,
+      labelOf: _languageLabel,
+      onPick: ctrl.setCode,
+    );
+    return;
+  }
   await showModalBottomSheet<void>(
     context: c,
     backgroundColor: p.card,
@@ -249,6 +276,17 @@ Future<void> _pickLanguage(BuildContext c) async {
 Future<void> pickAppearance(BuildContext c) async {
   final theme = c.read<ThemeController?>();
   if (theme == null) return;
+  if (TaktLook.on(c)) {
+    await showTaktOptionSheet<AppThemeChoice>(
+      c,
+      title: AppLocalizations.of(c)?.settingsAppearanceRowTitle ?? 'Appearance',
+      options: AppThemeChoice.values,
+      selected: theme.choice,
+      labelOf: (sheet, choice) => choice.localized(sheet),
+      onPick: theme.setChoice,
+    );
+    return;
+  }
   final p = P.of(c);
   await showModalBottomSheet<void>(
     context: c,
@@ -400,6 +438,21 @@ class ProfileHomeView extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(S.x4, 0, S.x4, S.x10),
               children: [
                 const SizedBox(height: S.x4),
+                if (TaktLook.on(c)) ...[
+                  Builder(builder: (c) {
+                    final battery = deviceBatteryOf(c);
+                    return TaktProfileSummaryCard(
+                      name: s?.name,
+                      sourcesCount: s?.sources,
+                      batteryPct: battery?.$1,
+                      storageText: s?.storageBytes == null
+                          ? null
+                          : formatBytes(s!.storageBytes!),
+                      onTap: onEdit,
+                    );
+                  }),
+                  const SizedBox(height: S.x2),
+                ],
                 settingsGroup(c, l?.profileQuickAccessGroup ?? 'Quick access', [
                   // The band's battery rides the devices row: Profile is
                   // where "is my band all right?" is asked from every tab.

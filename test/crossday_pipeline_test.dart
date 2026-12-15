@@ -590,6 +590,52 @@ void _taktDeviceTest1411() {
       expect(v['cases'], 1440 - 360);
     });
 
+    test('TAKT: HR-only Nächte ohne Hypnogramm rechnen SRI aus Einschlaf- und Aufwachzeit', () {
+      Map<String, dynamic> unstaged(String date, int on, int off, {List<Object?>? hyp}) => {
+            'date': date,
+            'onset_sec': on,
+            'wake_sec': off,
+            'tst_min': (off - on) ~/ 60,
+            'hypnogram': ?hyp,
+          };
+      // Identisches Paar wie der Hypnogramm-Test oben (23:50–07:40 vs. 02:24–09:20),
+      // einmal mit leerem Hypnogramm [], einmal ohne Schlüssel.
+      final days = [
+        unstaged('2026-12-10', at(9, 23, 50), at(10, 7, 40), hyp: const []),
+        unstaged('2026-12-11', at(11, 2, 24), at(11, 9, 20)),
+        unstaged('2026-12-12', at(12, 2, 24), at(12, 9, 20), hyp: const []),
+      ];
+      final reg = (buildCrossDayBundle(days, const {})['regularity'] as Map)
+          .cast<String, dynamic>();
+      final v = (reg['value'] as Map).cast<String, dynamic>();
+      final pairs = (v['pairs'] as List).cast<Map>();
+      expect(pairs, hasLength(2));
+      expect(pairs[0]['prev_date'], '2026-12-10');
+      expect(pairs[0]['date'], '2026-12-11');
+      expect((pairs[0]['sri'] as num).toDouble(), closeTo(64.7, 1.5));
+      expect(pairs[1]['prev_date'], '2026-12-11');
+      expect(pairs[1]['date'], '2026-12-12');
+      expect((pairs[1]['sri'] as num).toDouble(), closeTo(100.0, 0.1));
+    });
+
+    test('TAKT: reines unobserved-Hypnogramm nutzt den Onset/Wake-Fallback NICHT', () {
+      final days = [
+        for (final d in [10, 11])
+          {
+            'date': '2026-12-${d + 1}',
+            'onset_sec': at(d, 23, 0),
+            'wake_sec': at(d + 1, 7, 0),
+            'tst_min': 480,
+            'hypnogram': [
+              {'start': at(d, 23, 0), 'end': at(d + 1, 7, 0), 'stage': 'unobserved'},
+            ],
+          },
+      ];
+      final reg = (buildCrossDayBundle(days, const {})['regularity'] as Map)
+          .cast<String, dynamic>();
+      expect(reg['value'], '—');
+    });
+
     List<Map<String, dynamic>> sleepDays({required int freeMin, required int workMin}) {
       final days = _synthDays(30);
       for (final d in days) {

@@ -28,6 +28,7 @@ class TaktHrScrub extends StatefulWidget {
     this.onStart,
     this.onEnd,
     this.height = 130,
+    this.highlightZone,
   });
 
   /// Ein Wert pro Minute, null ohne Messung. [hr] Index 0 ist [t0].
@@ -45,6 +46,10 @@ class TaktHrScrub extends StatefulWidget {
   /// Zeigt nach dem Antippen „Beginn hier“ und „Ende hier“ (W7).
   final ValueChanged<DateTime>? onStart, onEnd;
   final double height;
+
+  /// Optionaler hervorgehobener Herzfrequenz-Bereich (angetippte Zone):
+  /// `lo` inklusive, `hi` exklusiv (null = nach oben offen, Zone 5).
+  final ({double lo, double? hi, Color color})? highlightZone;
 
   @override
   State<TaktHrScrub> createState() => _TaktHrScrubState();
@@ -76,6 +81,7 @@ class _TaktHrScrubState extends State<TaktHrScrub> {
     final held = _held;
     final sel = held == null || _n < 2 ? null : held / (_n - 1);
     final w = widget.window;
+    final hz = widget.highlightZone;
 
     Widget plot = Stack(children: [
       if (w != null)
@@ -85,11 +91,42 @@ class _TaktHrScrubState extends State<TaktHrScrub> {
             painter: _WindowPainter(w.$1, w.$2, ink.withValues(alpha: .12)),
           ),
         ),
+      if (hz != null && axis != null)
+        Positioned.fill(
+          child: CustomPaint(
+            key: const ValueKey('takt-hr-zone-highlight'),
+            painter: _ZoneHighlightPainter(
+              hr: widget.hr,
+              axis: axis,
+              lo: hz.lo,
+              hi: hz.hi,
+              color: hz.color,
+            ),
+          ),
+        ),
       Positioned.fill(
         child: CustomPaint(
-          painter: LineChart(widget.hr, ink, axis: axis, selectedX: sel),
+          painter: LineChart(
+            widget.hr,
+            hz == null ? ink : p.ink3.withValues(alpha: .35),
+            fill: hz == null,
+            axis: axis,
+            selectedX: sel,
+          ),
         ),
       ),
+      if (hz != null && axis != null)
+        Positioned.fill(
+          child: CustomPaint(
+            painter: _ZoneCurvePainter(
+              hr: widget.hr,
+              axis: axis,
+              lo: hz.lo,
+              hi: hz.hi,
+              color: hz.color,
+            ),
+          ),
+        ),
     ]);
     if (_n >= 2) {
       // Prüfung 09: Nur waagrechtes Wischen und Antippen lesen ab. Ein
@@ -247,4 +284,139 @@ class _WindowPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_WindowPainter o) => o.a != a || o.b != b || o.color != color;
+}
+
+bool _inZone(double? v, double lo, double? hi) =>
+    v != null && v.isFinite && v >= lo && (hi == null || v < hi);
+
+/// WHOOP-Stil: Fläche direkt unter den Kurvenabschnitten in der gewählten Zone
+/// mit vertikalem Farbverlauf nach unten (keine klobigen Vollhöhen-Kästen).
+class _ZoneHighlightPainter extends CustomPainter {
+  _ZoneHighlightPainter({
+    required this.hr,
+    required this.axis,
+    required this.lo,
+    required this.hi,
+    required this.color,
+  });
+
+  final List<double?> hr;
+  final AxisSpec axis;
+  final double lo;
+  final double? hi;
+  final Color color;
+
+  @override
+  void paint(Canvas cv, Size s) {
+    final n = hr.length;
+    if (n < 2 || s.width <= 0 || s.height <= 0) return;
+    double x(int i) => i / (n - 1) * s.width;
+    double y(double v) => s.height - axis.t(v) * s.height;
+    final step = s.width / (n - 1);
+
+    final shader = LinearGradient(
+      begin: Alignment.topCenter,
+      end: Alignment.bottomCenter,
+      colors: [
+        color.withValues(alpha: .46),
+        color.withValues(alpha: .02),
+      ],
+    ).createShader(Offset.zero & s);
+    final fillPaint = Paint()..shader = shader;
+
+    var i = 0;
+    while (i < n) {
+      if (!_inZone(hr[i], lo, hi)) {
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j + 1 < n && _inZone(hr[j + 1], lo, hi)) {
+        j++;
+      }
+      if (i == j) {
+        final cx = x(i);
+        final cy = y(hr[i]!);
+        final hw = (step * 0.45).clamp(2.0, 6.0);
+        cv.drawRect(
+          Rect.fromLTRB((cx - hw).clamp(0.0, s.width), cy, (cx + hw).clamp(0.0, s.width), s.height),
+          fillPaint,
+        );
+      } else {
+        final area = Path()..moveTo(x(i), s.height);
+        for (var k = i; k <= j; k++) {
+          area.lineTo(x(k), y(hr[k]!));
+        }
+        area
+          ..lineTo(x(j), s.height)
+          ..close();
+        cv.drawPath(area, fillPaint);
+      }
+      i = j + 1;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ZoneHighlightPainter o) =>
+      o.hr != hr || o.axis != axis || o.lo != lo || o.hi != hi || o.color != color;
+}
+
+/// Zeichnet nur die Abschnitte der Pulskurve kräftig in Zonenfarbe, die in der
+/// gewählten Zone liegen.
+class _ZoneCurvePainter extends CustomPainter {
+  _ZoneCurvePainter({
+    required this.hr,
+    required this.axis,
+    required this.lo,
+    required this.hi,
+    required this.color,
+  });
+
+  final List<double?> hr;
+  final AxisSpec axis;
+  final double lo;
+  final double? hi;
+  final Color color;
+
+  @override
+  void paint(Canvas cv, Size s) {
+    final n = hr.length;
+    if (n < 2 || s.width <= 0 || s.height <= 0) return;
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2.8
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round
+      ..color = color;
+    final dot = Paint()..color = color;
+
+    double x(int i) => i / (n - 1) * s.width;
+    double y(double v) => s.height - axis.t(v) * s.height;
+
+    var i = 0;
+    while (i < n) {
+      if (!_inZone(hr[i], lo, hi)) {
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j + 1 < n && _inZone(hr[j + 1], lo, hi)) {
+        j++;
+      }
+      if (i == j) {
+        cv.drawCircle(Offset(x(i), y(hr[i]!)), 2.8, dot);
+      } else {
+        final path = Path()..moveTo(x(i), y(hr[i]!));
+        for (var k = i + 1; k <= j; k++) {
+          path.lineTo(x(k), y(hr[k]!));
+        }
+        cv.drawPath(path, stroke);
+      }
+      i = j + 1;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ZoneCurvePainter o) =>
+      o.hr != hr || o.axis != axis || o.lo != lo || o.hi != hi || o.color != color;
 }

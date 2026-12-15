@@ -13,8 +13,10 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/services.dart' show HapticFeedback;
 import 'package:flutter_blue_plus/flutter_blue_plus.dart';
 import 'package:openstrap_analytics/onehz.dart' as ana;
@@ -38,11 +40,21 @@ import '../ble/adapters/host.dart' show BandHost;
 import '../ble/adapters/whoop_gen4.dart' show WhoopFramedAdapter;
 import '../ble/android_background.dart';
 import '../ble/ble_engine.dart';
+import '../ble/standard_hr_recorder.dart';
 import '../ble/hrs_link.dart';
 import '../ble/polar_pmd_link.dart';
 import '../ble/live_step_runs.dart';
 import '../ble/ble_state.dart'
-    show AlarmConfirmation, AlarmEffect, BleUnavailableException, LiveStreamOwners;
+    show
+        AlarmConfirmation,
+        AlarmEffect,
+        BleBlocker,
+        BleUnavailableException,
+        LiveStreamOwners;
+// TAKT (Feature 17): Automatische Wiederholungen im Krafttraining.
+import '../takt/reps/rep_bridge.dart' show LiveRepBridge;
+import '../takt/reps/rep_controller.dart' show TaktRepController;
+import '../takt/reps/rep_template.dart' show RepMotionTemplate;
 import '../ble/ios_ble_restore.dart';
 import '../ble/scale_presence.dart' show ScalePresenceWatcher;
 import '../ble/session_link.dart' show SessionLink;
@@ -241,6 +253,37 @@ class AppState extends ChangeNotifier {
   BleEngineEcgTransport? _ecgTransport;
   EcgController? _ecg;
 
+  // TAKT (Feature 17): Live-Wiederholungszähler im Krafttraining (lebt am
+  // AppState-Workout-Lebenszyklus, überlebt Minimieren von LiveStrength).
+  TaktRepController? _repController;
+
+  TaktRepController get repController => _repController ??= TaktRepController(
+        isConnected: () => isConnected,
+        isBluetoothOff: () {
+          if (engine.bluetoothBlocker == BleBlocker.adapterOff) return true;
+          try {
+            return FlutterBluePlus.adapterStateNow == BluetoothAdapterState.off;
+          } catch (_) {
+            return false;
+          }
+        },
+        isRadioFallback: () => device.standardHrFallback,
+        onStreamDesiredChanged: (active) =>
+            _liveStreamController.setStrengthRepTracking(active),
+        readDeviceWearing: () => LocalDb.deviceWearingRaw(),
+        loadTemplates: (wear) async {
+          final rows = await LocalDb.taktRepTemplatesForWear(wear.storageKey);
+          return [
+            for (final r in rows) ?RepMotionTemplate.fromDbRow(r),
+          ];
+        },
+        saveTemplate: (tpl) => LocalDb.saveTaktRepTemplate(tpl.toDbRow()),
+        deleteTemplates: () => LocalDb.deleteAllTaktRepTemplates(),
+        onBandBuzz: () => unawaited(engine.buzz()),
+      );
+
+  LiveRepBridge get liveRepBridge => repController;
+
   /// The ECG owner. Built on first use in the real app; injectable (or
   /// absent) under [AppState.forTesting].
   EcgController get ecg => _ecg ??= _buildEcg();
@@ -391,6 +434,15 @@ class AppState extends ChangeNotifier {
   /// Band-gesture → action mapping (double-tap, etc.). Exposed for the settings UI.
   final GestureSettings gestureSettings = GestureSettings();
   late final GestureController _gestureController;
+
+  /// TAKT: Letzter live empfangener Doppeltip vom Band (für Test-Anzeige in den Einstellungen).
+  ValueListenable<DateTime?> get lastDoubleTapAt => _gestureController.lastDoubleTapAt;
+
+  /// TAKT: Ob im 2×-Doppeltippen-Modus gerade auf den zweiten Tap gewartet wird.
+  ValueListenable<bool> get awaitingSecondDoubleTap => _gestureController.awaitingSecondTap;
+
+  /// TAKT: Bricht einen laufenden 1/2-Doppeltip-Wartezustand explizit ab.
+  void resetPendingDoubleTap() => _gestureController.resetPendingConfirm();
 
   /// Relay selected phone-app notifications to the strap as a buzz (Android only).
   /// Exposed for the settings UI; buzzes via the live BLE engine when connected.
@@ -1431,6 +1483,11 @@ class AppState extends ChangeNotifier {
       // the wipe. ResetGate already refuses their commits; this ends the
       // sessions so nothing is left running against the emptied store.
       await _stopSecondaryLinksForReset();
+      try {
+        await engine.discardStandardHrPending();
+      } catch (e) {
+        _log('[reset] standard HR discard failed: $e');
+      }
 
       // 2 · every row in every table (see LocalDb.wipeAll for why it is not a
       // hand-written table list, and for the sync_cursor decision). The reset
@@ -1558,6 +1615,12 @@ class AppState extends ChangeNotifier {
       } catch (e) {
         _log('[reset] primary link did not close cleanly: $e');
       }
+      try {
+        await engine.discardStandardHrPending();
+        await StandardHrRecorder.deleteAllRecordings();
+      } catch (e) {
+        _log('[reset] standard HR recording cleanup failed: $e');
+      }
       // The old host read the generation before this reset, so it would
       // refuse every commit from now on. Built here, after the link that was
       // open during the reset has gone, the new one reads the generation this
@@ -1590,6 +1653,8 @@ class AppState extends ChangeNotifier {
     }
 
     await bounded('workout sensors', _workoutController.discardForReset);
+    // TAKT (Feature 17): Stream, Timer und geladene Templates bei Reset leeren.
+    _repController?.clearForReset();
     await bounded('oura', OuraLink.instance.stop);
     await bounded('ultrahuman', UltrahumanLink.instance.stop);
     await bounded('colmi', ColmiLink.instance.stop);
@@ -1799,7 +1864,7 @@ class AppState extends ChangeNotifier {
       // Gated for the same reason as [_onRecord] — this one is wired straight
       // to LocalDb, so it bypasses every check AppState makes.
       onRecordsBatch: (raws, samples) async {
-        if (_resetting) return; // see [_resetting]
+        if (_disposed || _resetting) return; // see [_resetting]
         await LocalDb.insertRecordsBatch(raws, samples);
       },
       // RESUMABLE SYNC: atomic commit of decoded rows + continuation cursor
@@ -1836,8 +1901,39 @@ class AppState extends ChangeNotifier {
       },
       // Pre-setup fallback only: the drain path archives inside commitSyncBatch.
       onArchiveRecord: (raw) async {
-        if (_resetting) return; // see [_resetting]
+        if (_disposed || _resetting) return; // see [_resetting]
         await LocalDb.archiveRawRecord(raw);
+      },
+      // TAKT: Persist live 0x2A37 HR + RR batches from a firmware-locked band
+      // into decoded_onehz/decoded_rr so Sleep, HRV, RHR, Strain & Battery work.
+      onStandardHrBatch: (samples, {required deviceFamily}) async {
+        if (_disposed || _resetting || ResetGate.active) return 0;
+        final gen = ResetGate.generation;
+        final written = await LocalDb.commitStandardHrBatch(
+          samples,
+          deviceFamily: deviceFamily,
+          resetGeneration: gen,
+        );
+        if (written > 0 && !_disposed && !_resetting) {
+          var maxTs = 0;
+          Sample? newest;
+          for (final s in samples) {
+            if (s.tsEpoch <= 0 ||
+                s.hr < kStandardHrMinBpm ||
+                s.hr > kStandardHrMaxBpm) {
+              continue;
+            }
+            if (s.tsEpoch > maxTs) {
+              maxTs = s.tsEpoch;
+              newest = s;
+            }
+          }
+          if (maxTs > (_lastRecTs ?? 0)) {
+            _lastRecTs = maxTs;
+            if (newest != null) lastSynced = newest;
+          }
+        }
+        return written;
       },
       cursorReader: (base) =>
           LocalDb.getCursorInt(LocalDb.cursorKeyFor(base, LocalDb.kPrimaryDeviceId)),
@@ -2028,6 +2124,8 @@ class AppState extends ChangeNotifier {
   @override
   void notifyListeners() {
     if (_disposed) return;
+    // TAKT (Feature 17): Verbindungs-/Funkstatus an Live-Rep-Zähler melden.
+    _repController?.notifyLinkChanged();
     super.notifyListeners();
   }
 
@@ -2041,6 +2139,8 @@ class AppState extends ChangeNotifier {
     }
     _sync.cancelQuietTimer();
     _disposed = true;
+    _repController?.dispose();
+    _repController = null;
     _ecg?.dispose();
     _ecgTransport?.dispose();
     // EVERY timer this object owns, not just three of them.
@@ -2075,6 +2175,7 @@ class AppState extends ChangeNotifier {
     // WidgetsBindingObserver, a 120 s Timer.periodic and a StreamSubscription —
     // its observer accumulated on the binding across every hot restart.
     notificationRelay.dispose();
+    _gestureController.dispose();
     gestureSettings.dispose();
     navRequest.dispose();
     screenRequest.dispose();
@@ -2684,6 +2785,7 @@ class AppState extends ChangeNotifier {
     if (reanalyzing) return (days: 0, failedDays: 0, error: null);
     reanalyzing = true;
     reanalyzeProgress = 'Analyzing…';
+    _deriveScheduler.setManualHold(true);
     notifyListeners();
     try {
       // The user asked for a fresh answer: today's morning pin would otherwise
@@ -2731,6 +2833,7 @@ class AppState extends ChangeNotifier {
       _log('[derive] reanalyze failed: $e');
       return (days: 0, failedDays: 0, error: '$e');
     } finally {
+      _deriveScheduler.setManualHold(false);
       reanalyzing = false;
       reanalyzeProgress = '';
       notifyListeners(); // screens re-read the derived store
@@ -2875,6 +2978,7 @@ class AppState extends ChangeNotifier {
       await Future<void>.delayed(const Duration(milliseconds: 250));
     }
     reanalyzing = true;
+    _deriveScheduler.setManualHold(true);
     notifyListeners();
     try {
       // A pass that was already running prepared the edited day from the old
@@ -2887,11 +2991,16 @@ class AppState extends ChangeNotifier {
         }
         if (editedDay != null) await LocalDb.releaseFrozenHeadline(editedDay);
       } while (_derive.running);
-      await _derive.run(
-        _profile,
-        force: true,
-        editedDays: {?editedDay},
-      );
+      if (editedDay != null) {
+        // Re-derive only the edited day so confirming/correcting one night
+        // completes in seconds instead of forcing all 14-30 retained days.
+        await _derive.runDays(_profile, {editedDay}, force: true);
+      } else {
+        await _derive.run(
+          _profile,
+          force: true,
+        );
+      }
       if (editedDay != null) {
         // A finalized day behind the export cursor is never re-written, so
         // the corrected (or rejected) night would never reach the health store.
@@ -2910,6 +3019,7 @@ class AppState extends ChangeNotifier {
     } catch (e) {
       _log('[derive] sleep-override re-derive failed: $e');
     } finally {
+      _deriveScheduler.setManualHold(false);
       reanalyzing = false;
       notifyListeners();
     }
@@ -2981,7 +3091,7 @@ class AppState extends ChangeNotifier {
     proto.BandProfile profile,
     String deviceId,
   ) {
-    if (_resetting) return; // see [_resetting]
+    if (_disposed || _resetting) return; // see [_resetting]
     LocalDb.insertEvent(id, ts, hex, deviceId: deviceId, profile: profile);
     // M3: gesture dispatch and the alarm handler stay unscoped — neither is
     // device-scoped in M3's scope, and a double-tap on either band should
@@ -3070,6 +3180,9 @@ class AppState extends ChangeNotifier {
     unawaited(adoptWeighing().catchError(
         (Object e) => debugPrint('[AppState] adoptWeighing failed: $e')));
     await _deriveScheduler.init();
+    // TAKT: Import any unpersisted 0x2A37 night/day JSONL recordings into
+    // decoded_onehz/decoded_rr without blocking app launch.
+    unawaited(_backfillStandardHrJsonl());
     // Headless wakes don't roll up; openSession picks pending reviews up.
     if (!_background) unawaited(refreshActivityReviews());
     lastSynced = await LocalDb.latestSample();
@@ -3533,8 +3646,70 @@ class AppState extends ChangeNotifier {
 
   // Historical singles only now (live frames go through _onLiveFrame and are
   // never persisted). Just write the raw record (+ optional decoded sample).
+  /// TAKT: One-shot / incremental backfill of daily `takt_hrs/YYYY-MM-DD.jsonl`
+  /// recordings into SQLite (`decoded_onehz` / `decoded_rr`). Runs off the UI
+  /// thread for file parsing, commits in bounded chunks, and schedules a heavy
+  /// derive pass whenever new rows were imported.
+  Future<void> _backfillStandardHrJsonl() async {
+    if (_disposed || _resetting || ResetGate.active) return;
+    final gen = ResetGate.generation;
+    try {
+      final base = await StandardHrRecorder.defaultBaseDir();
+      final dirPath = '${base.path}/takt_hrs';
+      final cursorKey = LocalDb.cursorKeyFor(
+          'hrs_jsonl_imported_ms', LocalDb.kPrimaryDeviceId);
+      final afterMs = await LocalDb.getCursorInt(cursorKey) ?? 0;
+      final loaded = await Isolate.run(
+        () => StandardHrRecorder.loadSamplesFromDirSync(
+          dirPath,
+          afterMs: afterMs,
+        ),
+      );
+      if (_disposed || _resetting || ResetGate.changedSince(gen)) return;
+      if (loaded.samples.isEmpty) {
+        if (loaded.maxTsMs > afterMs) {
+          await LocalDb.commitStandardHrBatch(
+            const <Sample>[],
+            deviceFamily: 'gen5',
+            resetGeneration: gen,
+            extraCursors: {cursorKey: '${loaded.maxTsMs}'},
+          );
+        }
+        return;
+      }
+
+      const chunkSize = 20000;
+      var totalWritten = 0;
+      for (var i = 0; i < loaded.samples.length; i += chunkSize) {
+        if (_disposed || _resetting || ResetGate.changedSince(gen)) return;
+        final end = math.min(i + chunkSize, loaded.samples.length);
+        final isLast = end == loaded.samples.length;
+        totalWritten += await LocalDb.commitStandardHrBatch(
+          loaded.samples.sublist(i, end),
+          deviceFamily: 'gen5',
+          resetGeneration: gen,
+          extraCursors: isLast && loaded.maxTsMs > afterMs
+              ? {cursorKey: '${loaded.maxTsMs}'}
+              : null,
+        );
+      }
+      if (_disposed || _resetting || ResetGate.changedSince(gen)) return;
+      _log('[HRS] backfilled $totalWritten/${loaded.samples.length} '
+          'standard-HR seconds from takt_hrs/*.jsonl.');
+      if (totalWritten > 0) {
+        lastSynced = await LocalDb.latestSample();
+        _lastRecTs = await LocalDb.getRecordFrontier() ?? lastSynced?.tsEpoch;
+        await LocalDb.refreshComputeFreshness();
+        _deriveScheduler.requestHeavy();
+        if (!_disposed) notifyListeners();
+      }
+    } catch (e) {
+      _log('[HRS] takt_hrs JSONL backfill skipped: $e');
+    }
+  }
+
   Future<void> _onRecord(Sample? sample, RawRecord raw) async {
-    if (_resetting) return; // see [_resetting]
+    if (_disposed || _resetting) return; // see [_resetting]
     final ts = raw.recTs ?? sample?.tsEpoch;
     // AFTER the write, and gated on the write SAYING it wrote. `_lastRecTs` is
     // the DATA EDGE — what is banked — and it only ever moves forward, so
@@ -3569,6 +3744,15 @@ class AppState extends ChangeNotifier {
     final isRrBearing = pt == 0x28 || (pt == 0x2B && _isR10Record(hex));
     if ((breathingActive || breathingWindowOpen) && isRrBearing) {
       _breathingController.tapFrame(hex);
+    }
+    // TAKT (Feature 17): Parallel-Tap für den Live-Wiederholungszähler im
+    // Krafttraining (vor dem Pedometer, ohne dessen Gait-Gate zu berühren).
+    if ((pt == 0x2B || pt == 0x33) && (_repController?.isListening ?? false)) {
+      _repController!.onRawFrame(
+        pt,
+        hex,
+        DateTime.now().millisecondsSinceEpoch,
+      );
     }
     // LIVE STEP COUNTER. Gen4: dedicated 0x33 IMU (~10 frames/s × 10 samples)
     // is preferred; full R10 (0x2B) is only a fallback when 0x33 isn't flowing.
@@ -4498,7 +4682,7 @@ class AppState extends ChangeNotifier {
   }
 
   void _onEngineState(String deviceId, DeviceState s) {
-    if (_resetting) return; // see [_resetting]
+    if (_disposed || _resetting) return; // see [_resetting]
     _appendLiveHr(deviceId, s.liveHr, s.liveHrAt);
     // Bank the name the moment the band says it, so it survives the
     // disconnect. Written through `cleanDeviceLabel` for the same reason the
@@ -5886,17 +6070,26 @@ class AppState extends ChangeNotifier {
     double targetKcal = 300,
     String? workoutId,
     String type = 'other',
-  }) =>
-      _workoutController.startWorkout(
-        targetKcal: targetKcal,
-        workoutId: workoutId,
-        type: type,
-      );
+  }) {
+    _workoutController.startWorkout(
+      targetKcal: targetKcal,
+      workoutId: workoutId,
+      type: type,
+    );
+    // TAKT (Feature 17): Live-Rep-Zähler nur für Krafttrainings aktivieren.
+    if (activeWorkout != null) {
+      repController.onWorkoutStarted(type);
+    }
+  }
 
   Future<void> retryRouteTracking() => _workoutController.retryRouteTracking();
 
-  Future<void> maybeFinishFromLiveActivity() =>
-      _workoutController.maybeFinishFromLiveActivity();
+  Future<void> maybeFinishFromLiveActivity() async {
+    await _workoutController.maybeFinishFromLiveActivity();
+    if (activeWorkout == null) {
+      _repController?.onWorkoutStopped();
+    }
+  }
 
   /// Same idea as [maybeFinishFromLiveActivity] but for the breathing
   /// session's own Live Activity stop button (EndBreathingIntent sets
@@ -5905,8 +6098,14 @@ class AppState extends ChangeNotifier {
   Future<void> maybeStopBreathingFromLiveActivity() =>
       _breathingController.maybeStopBreathingFromLiveActivity();
 
-  Future<void> _reconcileOrphanedLiveWorkout() =>
-      _workoutController.reconcileOrphanedLiveWorkout();
+  Future<void> _reconcileOrphanedLiveWorkout() async {
+    await _workoutController.reconcileOrphanedLiveWorkout();
+    // TAKT (Feature 17): Nach Neustart mitten im Krafttraining Stream wieder an.
+    final w = activeWorkout;
+    if (w != null) {
+      repController.onWorkoutStarted(w.type);
+    }
+  }
 
   /// Retire the auto-detected suggestion(s) a just-finalized session covers,
   /// mirroring `_writeManualSession`'s cleanup so a live-tracked "Start
@@ -5931,9 +6130,19 @@ class AppState extends ChangeNotifier {
     }
   }
 
-  Future<void> stopWorkout() => _workoutController.stopWorkout();
+  Future<void> stopWorkout() async {
+    // TAKT (Feature 17): 100-Hz-IMU-Stream und Auto-Log sofort beenden.
+    _repController?.onWorkoutStopped();
+    await _workoutController.stopWorkout();
+  }
 
-  Future<void> deleteWorkout(String id) => _workoutController.deleteWorkout(id);
+  Future<void> deleteWorkout(String id) async {
+    // TAKT (Feature 17): Falls aktives Krafttraining verworfen wird, Stream aus.
+    if (activeWorkout?.workoutId == id) {
+      _repController?.onWorkoutStopped();
+    }
+    await _workoutController.deleteWorkout(id);
+  }
 
   // ── band-gesture actions (in-app) ─────────────────────────────────────────────
   // Driven by the double-tap dispatcher (lib/gestures).

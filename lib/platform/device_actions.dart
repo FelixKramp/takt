@@ -43,4 +43,25 @@ class DeviceActions {
       return false;
     }
   }
+
+  /// TAKT: Stoppt einen laufenden „Handy suchen“-Alarm explizit.
+  static Future<bool> stopRing() async {
+    try {
+      final ok = await _ch.invokeMethod<bool>('stop_ring');
+      return ok ?? false;
+    } catch (e) {
+      debugPrint('[device_actions] stopRing failed: $e');
+      return false;
+    }
+  }
+
+  /// TAKT: Ob der „Handy suchen“-Alarm aktuell aktiv klingelt.
+  static Future<bool> isRinging() async {
+    try {
+      final r = await _ch.invokeMethod<bool>('is_ringing');
+      return r ?? false;
+    } catch (_) {
+      return false;
+    }
+  }
 }

@@ -22,6 +22,9 @@ import 'package:workmanager/workmanager.dart';
 import 'dart:async';
 import 'dart:io';
 import 'takt/stripe/stripe.dart' show TaktStripe;
+import 'takt/claude/week_prompt.dart' show WeekPrompt;
+import 'takt/health/body_age_order.dart' show BodyAgeOrder;
+import 'takt/sleep/sleep_order.dart' show SleepOrder;
 import 'takt/today/today_order.dart' show TodayOrder;
 import 'compute/background_derivation.dart' show kHeavyDeriveTaskName, kSyncTaskName;
 
@@ -141,6 +144,9 @@ Future<void> main() async {
   await _safeInit('Prefs', Prefs.ensureLoaded);
   TaktStripe.load();
   TodayOrder.load();
+  SleepOrder.load();
+  BodyAgeOrder.load();
+  WeekPrompt.load();
 
   // Resolve appearance (persisted choice + OS brightness) BEFORE the first frame
   // so login/signup already paint in the right mode (Ember on Paper / Char).

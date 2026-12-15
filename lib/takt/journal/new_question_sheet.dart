@@ -134,6 +134,36 @@ class _NewQuestionSheetState extends State<NewQuestionSheet> {
                   contentPadding: const EdgeInsets.symmetric(horizontal: S.x3, vertical: S.x2),
                 ),
               ),
+              const SizedBox(height: S.x2),
+              Wrap(
+                spacing: S.x1 + 2,
+                runSpacing: S.x1 + 2,
+                children: [
+                  for (final preset in const [
+                    'Sauna',
+                    'Meditation',
+                    'Tageslicht morgens',
+                    'Nickerchen',
+                    'Blaulichtfilter',
+                    'Spaziergang',
+                    'Zucker / Süßes',
+                    'Omega-3',
+                  ])
+                    if (!widget.config.questions.any((q) => q.label.toLowerCase() == preset.toLowerCase()))
+                      Pressable(
+                        onTap: () => setState(() => _controller.text = preset),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: S.x2, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: p.card2,
+                            borderRadius: R.rSm,
+                            border: Border.all(color: p.line),
+                          ),
+                          child: Text(preset, style: F.cap.copyWith(color: p.ink2)),
+                        ),
+                      ),
+                ],
+              ),
               const SizedBox(height: S.x3),
 
               // Bezug: Gestern oder Heute (J9)

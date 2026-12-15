@@ -28,6 +28,8 @@
 // entry, and is exactly why "Adjust the times" sits beside "Log it" rather
 // than three screens away.
 
+import 'dart:async' show unawaited;
+
 import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:provider/provider.dart';
@@ -420,9 +422,10 @@ class _LogWorkoutState extends State<LogWorkout> {
         }
       } else {
         // Both branches: a new session and a RETIMED one both change what the
-        // health store should hold for that window (#130).
-        await HealthExporter.exportWorkoutId(
-            (r['workout_id'] ?? widget.sessionId) as String?);
+        // health store should hold for that window (#130). Im Hintergrund
+        // ausführen, damit das Speichern nicht auf Health Connect wartet.
+        unawaited(HealthExporter.exportWorkoutId(
+            (r['workout_id'] ?? widget.sessionId) as String?));
       }
       // Say what was actually banked. A window with no 1 Hz substrate left
       // behind it — anything past the `rawRetentionDays` retention, or a
@@ -650,6 +653,18 @@ class _LogWorkoutState extends State<LogWorkout> {
                     ),
                   ),
                   const SizedBox(height: S.x4),
+                ],
+                if (_saving) ...[
+                  ClipRRect(
+                    key: const ValueKey('takt-log-progress'),
+                    borderRadius: R.rSm,
+                    child: LinearProgressIndicator(
+                      minHeight: 4,
+                      backgroundColor: p.track,
+                      valueColor: const AlwaysStoppedAnimation(Pult.orange),
+                    ),
+                  ),
+                  const SizedBox(height: S.x2),
                 ],
                 Pressable(
                   key: const ValueKey('takt-log-save'),

@@ -355,10 +355,12 @@ class SyncController {
       // The engine refuses every further drain trigger, but stopping here too
       // keeps the loop from spending its remaining sessions waiting out an idle
       // timeout apiece against a link that will never answer.
-      if (engine.historyStuckThisSession) {
+      if (engine.historyStuckThisSession || engine.state.firmwareDataLocked) {
         _log(
-          'Backfill stop — history is terminal (Stuck) for this connection; '
-          'the band keeps its checkpoint until the next one.',
+          engine.state.firmwareDataLocked
+              ? 'Backfill stop — firmware data lock active (0x2A37 live HR path).'
+              : 'Backfill stop — history is terminal (Stuck) for this connection; '
+                  'the band keeps its checkpoint until the next one.',
         );
         break;
       }
@@ -1006,6 +1008,20 @@ class SyncController {
   Future<void> syncNow() async {
     if (background || !engine.isConnected) return openSession();
     try {
+      if (engine.state.firmwareDataLocked) {
+        await engine.flushStandardHrPending();
+        if (_phoneStepsEnabled()) await _syncPhoneSteps();
+        final frontier = await LocalDb.getRecordFrontier();
+        if (frontier != null && frontier > (lastRecTs ?? 0)) {
+          lastRecTs = frontier;
+        }
+        _notify();
+        _scheduler.requestHeavy();
+        return;
+      }
+      if (_phoneStepsEnabled()) {
+        unawaited(_syncPhoneSteps());
+      }
       final running = _syncBurst;
       if (running != null) {
         await running;

@@ -16,6 +16,10 @@ import 'morning_sheet.dart';
 /// wurde (J7, J25). Der Schlüssel steht an genau einer Stelle.
 const String kJournalSheetLastKey = 'takt.journal.sheet.last';
 
+/// Routenname für das offene Morgenblatt, damit `popUntil` bei der Rückkehr
+/// aus dem Hintergrund das Blatt nie schließt und fälschlich als erledigt markiert.
+const String kMorningSheetRouteName = 'takt.morning_sheet';
+
 /// Zeigt das Morgenblatt und schreibt die Antworten. Eine Stelle für den
 /// automatischen Start auf Heute und für „Heute eintragen“ im Journal-Tab,
 /// damit beide dasselbe Blatt zeigen und gleich speichern.
@@ -33,10 +37,11 @@ Future<void> presentMorningSheet(
   final yKeys = {for (final q in config.sheetQuestionsYesterday) q.key};
   final tKeys = {for (final q in config.sheetQuestionsToday) q.key};
 
-  await showModalBottomSheet<void>(
+  final result = await showModalBottomSheet<String>(
     context: context,
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
+    routeSettings: const RouteSettings(name: kMorningSheetRouteName),
     builder: (sheetCtx) => MorningSheet(
       config: config,
       calYesterday: calYesterday,
@@ -48,23 +53,29 @@ Future<void> presentMorningSheet(
         await _writeDay(repo, calYesterday, yKeys, yesterdayAnswers);
         await _writeDay(repo, calToday, tKeys, todayAnswers);
         await prefs.setString(kJournalSheetLastKey, calToday);
-        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop('saved');
         if (context.mounted) bumpInsights(context);
       },
       onDismiss: () async {
         await prefs.setString(kJournalSheetLastKey, calToday);
-        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+        if (sheetCtx.mounted) Navigator.of(sheetCtx).pop('dismissed');
       },
       onOpenFullJournal: onOpenFullJournal == null
           ? null
           : () {
-              if (sheetCtx.mounted) Navigator.of(sheetCtx).pop();
+              if (sheetCtx.mounted) Navigator.of(sheetCtx).pop('journal');
               onOpenFullJournal();
             },
     ),
   );
-  // Falls per Swipe weggewischt wurde.
-  await prefs.setString(kJournalSheetLastKey, calToday);
+  // Falls per Swipe oder Scrim-Tipp weggewischt wurde (`result == null`).
+  // „Journal öffnen“ (`journal`) gilt nicht als erledigt/abgelehnt.
+  // Ein Schließen außerhalb des aktiven Vordergrunds (z. B. Lifecycle-Pop)
+  // darf das Blatt nicht still für den ganzen Tag sperren.
+  final lc = WidgetsBinding.instance.lifecycleState;
+  if (result == null && (lc == null || lc == AppLifecycleState.resumed)) {
+    await prefs.setString(kJournalSheetLastKey, calToday);
+  }
 }
 
 /// „Heute eintragen“ im Journal-Tab: öffnet das Blatt von Hand, mit dem, was

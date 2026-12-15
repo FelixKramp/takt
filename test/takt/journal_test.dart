@@ -82,7 +82,8 @@ void main() {
       SharedPreferences.setMockInitialValues({});
       final config = await JournalConfig.load();
 
-      expect(config.questions.length, 5);
+      expect(config.questions.length, JournalConfig.standardQuestions.length);
+      expect(config.questions.length, greaterThanOrEqualTo(15));
 
       final vitD = config.question('vitamin_d')!;
       expect(vitD.label, 'Vitamin D genommen');
@@ -169,7 +170,7 @@ void main() {
   });
 
   group('13-2: journalSeed', () {
-    test('journalSeed legt die 5 Standardfelder in journal_field_def an', () async {
+    test('journalSeed legt alle Standardfelder in journal_field_def an', () async {
       final db = await openDatabase(inMemoryDatabasePath, version: 1, onCreate: (db, _) async {
         await db.execute('''
           CREATE TABLE journal_field_def (
@@ -188,15 +189,18 @@ void main() {
       await journalSeed(db);
 
       final rows = await db.query('journal_field_def');
-      expect(rows.length, 5);
+      expect(rows.length, JournalConfig.standardQuestions.length);
 
       final keys = rows.map((r) => r['key'] as String).toSet();
-      expect(keys, {'vitamin_d', 'read_evening', 'meat', 'priv_solo', 'feeling'});
+      expect(
+        keys,
+        containsAll({'vitamin_d', 'read_evening', 'meat', 'priv_solo', 'feeling', 'caffeine_late', 'alcohol', 'magnesium'}),
+      );
 
       // Idempotent: zweiter Aufruf verändert nichts
       await journalSeed(db);
       final rows2 = await db.query('journal_field_def');
-      expect(rows2.length, 5);
+      expect(rows2.length, JournalConfig.standardQuestions.length);
       await db.close();
     });
   });
@@ -1236,6 +1240,53 @@ void main() {
       taktTodayVisible.value = false;
       await tester.pumpWidget(const SizedBox());
       await tester.pump(const Duration(seconds: 11));
+    });
+  });
+
+  group('Journal Impact UX (Batterie-Fokus & Tug-of-War-Balken)', () {
+    testWidgets('Zeigt Booster/Bremse, Batterie-Hero-Prozent & Tug-of-War ohne Tages-Ballast; Details erst per Tipp', (tester) async {
+      tester.view.physicalSize = const Size(390, 2600);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      await tester.runAsync(resetTestDb);
+
+      await tester.runAsync(() async {
+        final db = await LocalDb.instance;
+        await db.delete('metric_series');
+        // 6 Ja-Tage (Batterie 82 %) und 6 Nein-Tage (Batterie 70 %) -> +12 %
+        for (var i = 1; i <= 6; i++) {
+          final logD = '2026-10-${i.toString().padLeft(2, '0')}';
+          final nextD = '2026-10-${(i + 1).toString().padLeft(2, '0')}';
+          await LocalDb.putJournalMetrics(logD, {'vitamin_d': const JournalMetricValue(1)});
+          await LocalDb.putMetricSeriesValue(nextD, 'readiness', 82.0);
+          await LocalDb.putMetricSeriesValue(nextD, 'rmssd', 72.0);
+        }
+        for (var i = 10; i <= 15; i++) {
+          final logD = '2026-10-${i.toString().padLeft(2, '0')}';
+          final nextD = '2026-10-${(i + 1).toString().padLeft(2, '0')}';
+          await LocalDb.putJournalMetrics(logD, {'vitamin_d': const JournalMetricValue(0)});
+          await LocalDb.putMetricSeriesValue(nextD, 'readiness', 70.0);
+          await LocalDb.putMetricSeriesValue(nextD, 'rmssd', 65.0);
+        }
+      });
+
+      await tester.pumpWidget(_wrap(const JournalTab()));
+      await _settle(tester, 20);
+
+      expect(find.byKey(const ValueKey('journal-top-booster')), findsOneWidget);
+      expect(find.byKey(const ValueKey('journal-impact-card-vitamin_d')), findsOneWidget);
+      expect(find.byKey(const ValueKey('journal-impact-bar-vitamin_d')), findsOneWidget);
+      expect(find.byKey(const ValueKey('journal-impact-pct-vitamin_d')), findsOneWidget);
+      expect(find.text('+12 %'), findsWidgets);
+
+      // Roh-Tageswerte sind standardmäßig eingeklappt (kein Ballast!)
+      expect(find.byKey(const ValueKey('journal-impact-details-vitamin_d')), findsNothing);
+
+      // Tipp auf die Karte klappt Details auf
+      await tester.tap(find.byKey(const ValueKey('journal-impact-card-vitamin_d')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('journal-impact-details-vitamin_d')), findsOneWidget);
     });
   });
 }

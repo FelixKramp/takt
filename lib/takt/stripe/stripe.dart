@@ -339,6 +339,8 @@ class RenderStripeDodge extends RenderBox
     return lines;
   }
 
+  static final RegExp _digit = RegExp(r'\d');
+
   List<_Seg> _linePlan(RenderParagraph p, double s) {
     final text = p.text.toPlainText(includeSemanticsLabels: false);
     final lo = s - kStripeGap, hi = s + kStripeGap;
@@ -363,6 +365,15 @@ class RenderStripeDodge extends RenderBox
       }
     }
 
+    // Buchstaben darf der Streifen verdecken, Zahlen samt Komma nicht (B6).
+    bool digit(int i) =>
+        i >= 0 && i < text.length && _digit.hasMatch(text[i]);
+    bool hit((int, Rect) e) =>
+        e.$2.right > lo &&
+        e.$2.left < hi &&
+        !space(e.$1) &&
+        (digit(e.$1) || (digit(e.$1 - 1) && digit(e.$1 + 1)));
+
     final segs = <_Seg>[];
     for (var n = 0; n < lines.length; n++) {
       final l = lines[n];
@@ -372,31 +383,46 @@ class RenderStripeDodge extends RenderBox
       final bottom = n == lines.length - 1
           ? 1e9
           : (l.first.$2.bottom + lines[n + 1].first.$2.top) / 2;
-      final k = l.indexWhere(
-        (e) => !space(e.$1) && e.$2.right > lo && e.$2.left < hi,
+      void seg(double from, double to, [Matrix4? m]) => segs.add(
+        _Seg(Rect.fromLTRB(from, top, to, bottom), m ?? Matrix4.identity()),
       );
+      final k = l.indexWhere(hit);
       if (k < 0) {
-        segs.add(
-          _Seg(Rect.fromLTRB(-1e9, top, 1e9, bottom), Matrix4.identity()),
-        );
+        seg(-1e9, 1e9);
         continue;
       }
+      final cy = l.first.$2.center.dy;
+      Matrix4 at(double x, double scale, double from) =>
+          Matrix4.translationValues(x, cy, 0)
+            ..multiply(Matrix4.diagonal3Values(scale, scale, 1))
+            ..multiply(Matrix4.translationValues(-from, -cy, 0));
+
+      // Entweder rückt das Wort mit allem danach rechts neben den Streifen …
       var ws = k;
       while (ws > 0 && !space(l[ws - 1].$1)) {
         ws--;
       }
       final bx = l[ws].$2.left;
-      final restW = l.last.$2.right - bx;
       final room = size.width - hi;
-      final scale = room <= 0
-          ? 0.3
-          : math.max(0.3, math.min(1.0, room / restW));
-      final cy = l.first.$2.center.dy;
-      final m = Matrix4.translationValues(hi, cy, 0)
-        ..multiply(Matrix4.diagonal3Values(scale, scale, 1))
-        ..multiply(Matrix4.translationValues(-bx, -cy, 0));
-      segs.add(_Seg(Rect.fromLTRB(-1e9, top, bx, bottom), Matrix4.identity()));
-      segs.add(_Seg(Rect.fromLTRB(bx, top, 1e9, bottom), m));
+      final back = math.min(1.0, math.max(0, room) / (l.last.$2.right - bx));
+
+      // … oder der Anfang bis zum Wort rückt links davor. Danach steht die
+      // Zeile, wo sie war. Es gilt, was weniger schrumpft.
+      var we = l.lastIndexWhere(hit);
+      while (we < l.length - 1 && !space(l[we + 1].$1)) {
+        we++;
+      }
+      final fx = l.first.$2.left, ex = l[we].$2.right;
+      final x0 = (lo - (ex - fx)).clamp(math.min(0.0, fx), fx).toDouble();
+      final front = math.min(1.0, math.max(0, lo - x0) / (ex - fx));
+
+      if (front > back) {
+        seg(-1e9, ex, at(x0, front, fx));
+        seg(ex, 1e9);
+      } else {
+        seg(-1e9, bx);
+        seg(bx, 1e9, at(hi, math.max(0.3, back), bx));
+      }
     }
     return segs;
   }
@@ -453,6 +479,17 @@ class RenderStripeDodge extends RenderBox
       hitTest: (r, p) => c.hitTest(r, position: p),
     );
   }
+
+  /// In wie viele Stücke der Text zerfällt und wie stark sie schrumpfen. Ein
+  /// Absatz aus lauter unbewegten Zeilen zählt als ein Stück. Für Tests (B6).
+  @visibleForTesting
+  int paintedPieces() {
+    final moved = _plan().where((s) => !s.m.isIdentity()).length;
+    return 1 + moved;
+  }
+
+  @visibleForTesting
+  List<double> paintedScales() => [for (final s in _plan()) s.m.entry(0, 0)];
 
   /// Wo die Ziffern tatsächlich gezeichnet werden, in globalen Koordinaten.
   /// Für Tests und die Prüfung von B2.

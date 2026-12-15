@@ -3,14 +3,20 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:openstrap_edge/data/activity_store.dart';
-import 'package:openstrap_edge/data/day_label.dart' show todayLabel;
+import 'package:openstrap_edge/data/day_label.dart' show dayLabelBefore, todayLabel;
 import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_edge/data/local_repository_impl.dart';
 import 'package:openstrap_edge/l10n/app_localizations.dart';
 import 'package:openstrap_edge/models/activity_suggestion.dart';
 import 'package:openstrap_edge/state/app_state.dart';
 import 'package:openstrap_edge/sync/paired_device.dart' show PairedDevice;
+import 'package:openstrap_edge/takt/header.dart';
+import 'package:openstrap_edge/takt/journal/journal_config.dart';
+import 'package:openstrap_edge/takt/journal/morning_sheet.dart';
+import 'package:openstrap_edge/takt/journal/morning_sheet_flow.dart';
 import 'package:openstrap_edge/takt/now.dart';
+import 'package:openstrap_edge/takt/today/day_pulse.dart';
+import 'package:openstrap_edge/takt/today/pulse_display.dart';
 import 'package:openstrap_edge/takt/today/takt_today_screen.dart';
 import 'package:openstrap_edge/takt/today/visibility.dart';
 import 'package:openstrap_edge/theme/theme_controller.dart';
@@ -225,5 +231,113 @@ void main() {
       expect(w['workouts'] as List, isEmpty);
     });
     await close(t);
+  });
+
+  testWidgets('Heute-Label und Kalendertag-Behandlung wenn Vortag vor 05:00 aktiv ist',
+      (t) async {
+    await seed(t);
+    final real = DateTime.now();
+    var clock = DateTime(real.year, real.month, real.day, 4, 59);
+    taktNow = () => clock;
+    final today = todayLabel(clock);
+    final yesterday = dayLabelBefore(today, 1)!;
+    SharedPreferences.setMockInitialValues({});
+
+    await t.runAsync(() async {
+      final db = await LocalDb.instance;
+      await db.insert('day_result', {
+        'day_id': yesterday,
+        'algo_version': 1,
+        'payload_json': '{}',
+        'computed_at': derivedAt(start - 3600),
+      });
+    });
+
+    await open(t, at(start + 600));
+
+    // Vortag ist um 04:59 aktiv, heißt im Stepper aber NICHT „Heute“.
+    expect(find.widgetWithText(TaktDayStepper, 'Heute'), findsNothing);
+    expect(find.byType(MorningSheet), findsNothing);
+
+    // Schritt auf den heutigen Kalendertag: heißt „Heute“ und zeigt Live-Puls.
+    await t.tap(find.byKey(const ValueKey('takt-day-next')));
+    await settle(t);
+    expect(find.widgetWithText(TaktDayStepper, 'Heute'), findsOneWidget);
+    expect(find.byType(PulseDisplay), findsOneWidget);
+    expect(find.byType(TaktDayPulseCard), findsNothing);
+
+    // Nach 05:00 wechselt der Minutentick auf den heutigen Tag und öffnet
+    // das Morgenbriefing.
+    clock = DateTime(real.year, real.month, real.day, 5, 1);
+    await t.pump(const Duration(minutes: 1));
+    await settle(t);
+    expect(find.widgetWithText(TaktDayStepper, 'Heute'), findsOneWidget);
+    expect(find.byType(MorningSheet), findsOneWidget);
+
+    taktTodayVisible.value = false;
+    await t.pump(const Duration(seconds: 11));
+    await close(t);
+  });
+
+  testWidgets('Tab-Rückkehr auf Heute öffnet Morgenbriefing automatisch', (t) async {
+    await seed(t);
+    taktTodayVisible.value = false;
+    SharedPreferences.setMockInitialValues({});
+    await open(t, at(start + 600));
+    expect(find.byType(MorningSheet), findsNothing);
+
+    taktTodayVisible.value = true;
+    await settle(t);
+    expect(find.byType(MorningSheet), findsOneWidget);
+
+    taktTodayVisible.value = false;
+    await t.pump(const Duration(seconds: 11));
+    await close(t);
+  });
+
+  testWidgets('Journal öffnen im Morgenblatt markiert Tag nicht als erledigt', (t) async {
+    t.view.physicalSize = const Size(390, 1600);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    SharedPreferences.setMockInitialValues({});
+    final now = DateTime(2026, 11, 15, 9, 0);
+    taktNow = () => now;
+    addTearDown(() => taktNow = DateTime.now);
+    var openedFull = false;
+
+    await t.pumpWidget(MaterialApp(
+      theme: buildTheme(Brightness.light),
+      locale: const Locale('de'),
+      supportedLocales: AppLocalizations.supportedLocales,
+      localizationsDelegates: AppLocalizations.localizationsDelegates,
+      home: Builder(
+        builder: (c) => TextButton(
+          onPressed: () {
+            presentMorningSheet(
+              c,
+              config: JournalConfig(JournalConfig.standardQuestions),
+              calYesterday: '2026-11-14',
+              calToday: '2026-11-15',
+              initialYesterday: const {},
+              initialToday: const {},
+              onOpenFullJournal: () => openedFull = true,
+            );
+          },
+          child: const Text('open'),
+        ),
+      ),
+    ));
+
+    await t.tap(find.text('open'));
+    await t.pumpAndSettle();
+    expect(find.byType(MorningSheet), findsOneWidget);
+
+    await t.ensureVisible(find.text('Journal öffnen'));
+    await t.tap(find.text('Journal öffnen'));
+    await t.pumpAndSettle();
+    expect(openedFull, isTrue);
+
+    final prefs = await t.runAsync(() => SharedPreferences.getInstance());
+    expect(prefs!.getString(kJournalSheetLastKey), isNull);
   });
 }

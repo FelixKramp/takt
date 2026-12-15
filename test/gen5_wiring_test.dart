@@ -798,14 +798,19 @@ Decoded _helloReply(int seq, {required int tsSeconds, bool charging = false}) =>
       )!,
     });
 
-Decoded _packReply(int seq, {required String address, String name = ''}) =>
+Decoded _packReply(
+  int seq, {
+  required String address,
+  String name = '',
+  bool attached = true,
+}) =>
     Decoded('cmd_response', {
       'opcode': Cmd.getBatteryPackInfo,
       'req_seq': seq,
       'cmd_status': CommandAwaiter.statusSuccess,
       'battery_pack_info': BatteryPackInfoResponse(
         revision: 1,
-        attached: true,
+        attached: attached,
         identifier: address,
         name: name,
         batteryPackTypeRaw: 12, // puffin
@@ -1226,6 +1231,193 @@ void _bootstrap() {
         expect(_runBootstrap(link, async), isTrue);
         async.elapse(const Duration(seconds: 40));
         expect(link.opcodes, isNot(contains(Cmd.getBatteryPackInfo)));
+      });
+    });
+
+    test('TAKT: unpopulated all-zero !attached still retries and keeps charging if a later attempt identifies the pack', () {
+      fakeAsync((async) {
+        final link = _BootstrapLink();
+        var packCalls = 0;
+        link.replyTo = (seq, op) {
+          if (op == Cmd.getHello) {
+            return _helloReply(seq, tsSeconds: _wallNow(), charging: true);
+          }
+          if (op == Cmd.getCustomAdvertisingName) return _nameReply(seq);
+          if (op == Cmd.getBatteryPackInfo) {
+            packCalls++;
+            if (packCalls == 1) {
+              return _packReply(seq,
+                  address: '00:00:00:00:00:00', attached: false);
+            }
+            return _packReply(seq,
+                address: 'aa:bb:cc:dd:ee:ff', name: 'Puffin', attached: true);
+          }
+          return null;
+        };
+        expect(_runOfficial(link, async, elapse: const Duration(seconds: 2)),
+            isTrue);
+        expect(link.count(Cmd.getBatteryPackInfo), 1);
+        expect(link.engine.state.charging, isTrue,
+            reason: 'early unpopulated reply must not clear charging on attempt 1');
+
+        async.elapse(const Duration(seconds: 5));
+        expect(link.count(Cmd.getBatteryPackInfo), 2);
+        expect(link.engine.state.charging, isTrue);
+        expect(link.engine.offloadSnapshot['battery_pack_address'],
+            'aa:bb:cc:dd:ee:ff');
+      });
+    });
+
+    test('TAKT: five consecutive unpopulated !attached replies clear charging after attempt 5', () {
+      fakeAsync((async) {
+        final link = _BootstrapLink();
+        link.replyTo = (seq, op) {
+          if (op == Cmd.getHello) {
+            return _helloReply(seq, tsSeconds: _wallNow(), charging: true);
+          }
+          if (op == Cmd.getCustomAdvertisingName) return _nameReply(seq);
+          if (op == Cmd.getBatteryPackInfo) {
+            return _packReply(seq,
+                address: '00:00:00:00:00:00', attached: false);
+          }
+          return null;
+        };
+        expect(_runOfficial(link, async, elapse: const Duration(seconds: 2)),
+            isTrue);
+        link.engine.state.batteryPackPct = 55.0;
+        expect(link.engine.state.charging, isTrue);
+
+        // Retries 2..5 + final delay.
+        async.elapse(const Duration(seconds: 30));
+        expect(link.count(Cmd.getBatteryPackInfo),
+            BleEngine.kBatteryPackInfoAttempts);
+        expect(link.engine.state.charging, isFalse);
+        expect(link.engine.state.batteryPackPct, isNull);
+      });
+    });
+
+    test('TAKT: usable !attached reply clears charging immediately and stops retries', () {
+      fakeAsync((async) {
+        final link = _BootstrapLink();
+        link.replyTo = (seq, op) {
+          if (op == Cmd.getHello) {
+            return _helloReply(seq, tsSeconds: _wallNow(), charging: true);
+          }
+          if (op == Cmd.getCustomAdvertisingName) return _nameReply(seq);
+          if (op == Cmd.getBatteryPackInfo) {
+            return _packReply(seq,
+                address: 'aa:bb:cc:dd:ee:ff', name: 'Puffin', attached: false);
+          }
+          return null;
+        };
+        expect(_runOfficial(link, async, elapse: const Duration(seconds: 2)),
+            isTrue);
+        expect(link.count(Cmd.getBatteryPackInfo), 1);
+        expect(link.engine.state.charging, isFalse);
+
+        async.elapse(const Duration(seconds: 40));
+        expect(link.count(Cmd.getBatteryPackInfo), 1);
+      });
+    });
+
+    test('TAKT: stale session after GET_BATTERY_PACK_INFO await does not mutate charging', () {
+      fakeAsync((async) {
+        final link = _BootstrapLink();
+        int? pendingPackSeq;
+        link.replyTo = (seq, op) {
+          if (op == Cmd.getHello) {
+            return _helloReply(seq, tsSeconds: _wallNow(), charging: true);
+          }
+          if (op == Cmd.getCustomAdvertisingName) return _nameReply(seq);
+          if (op == Cmd.getBatteryPackInfo) {
+            pendingPackSeq = seq;
+            return null; // hold the await open
+          }
+          return null;
+        };
+        expect(_runOfficial(link, async, elapse: const Duration(seconds: 2)),
+            isTrue);
+        expect(pendingPackSeq, isNotNull);
+        expect(link.engine.state.charging, isTrue);
+
+        // Supersede the session before the late reply arrives.
+        link.supersedeSession();
+        link.engine.state.charging = true;
+        link.engine.debugAbsorbDecoded(_packReply(pendingPackSeq!,
+            address: 'aa:bb:cc:dd:ee:ff', name: 'Puffin', attached: false));
+        async.flushMicrotasks();
+        expect(link.engine.state.charging, isTrue,
+            reason: 'stale session must not mutate charging on the new link');
+      });
+    });
+  });
+
+  group('TAKT — 50.43 firmware data-lock detection (edge#673)', () {
+    test('latches firmwareDataLocked only after retry exhausted with 0 data chunks, and clears on 0-record HISTORY_COMPLETE', () {
+      fakeAsync((async) {
+        final b = _Burst();
+        b.engine.state.firmware = '50.43.2.0';
+
+        // Kick off SEND_HISTORICAL_DATA without any data-characteristic traffic.
+        b.engine.debugStartHistoricalRefresh();
+        async.flushMicrotasks();
+
+        // First timeout fires at 15s (retry == true) -> must NOT latch yet.
+        async.elapse(const Duration(seconds: 16));
+        expect(b.engine.state.firmwareDataLocked, isFalse,
+            reason: 'wait until retry is exhausted before flagging lock');
+
+        // Retry settles (2s) and times out again (15s) with 0 data chunks -> latches!
+        async.elapse(const Duration(seconds: 20));
+        expect(b.engine.state.firmwareDataLocked, isTrue);
+
+        // A later HISTORY_COMPLETE with 0 records proves the data channel works
+        // and clears firmwareDataLocked.
+        b.claim();
+        b.rx(_historyComplete(), role: 'data');
+        async.flushMicrotasks();
+        expect(b.engine.state.firmwareDataLocked, isFalse);
+      });
+    });
+
+    test('standard 0x2A37 HR feeds liveHr on a locked band, without clearing the lock', () {
+      fakeAsync((async) {
+        final b = _Burst();
+        b.engine.state.firmware = '50.43.2.0';
+        b.engine.state.firmwareDataLocked = true;
+
+        // flags 0x16: contact supported + detected, RR present; 81 bpm.
+        b.engine.debugReceiveStandardHr(const [0x16, 81, 0xE5, 0x02]);
+        expect(b.engine.state.liveHr, 81);
+        expect(b.engine.state.liveHrAt, isNotNull);
+        expect(b.engine.state.firmwareDataLocked, isTrue,
+            reason: 'only the WHOOP data channel proves the lock is gone');
+
+        // Sensor reports no skin contact: a refusal, not a reading.
+        b.engine.debugReceiveStandardHr(const [0x04, 120]);
+        expect(b.engine.state.liveHr, 81);
+      });
+    });
+
+    test('does NOT latch firmwareDataLocked on non-50.43 firmware', () {
+      fakeAsync((async) {
+        final b = _Burst();
+        b.engine.state.firmware = '50.40.1.0';
+        b.engine.debugStartHistoricalRefresh();
+        async.elapse(const Duration(seconds: 40));
+        expect(b.engine.state.firmwareDataLocked, isFalse);
+      });
+    });
+
+    test('does NOT latch firmwareDataLocked if data chunks already arrived on this session', () {
+      fakeAsync((async) {
+        final b = _Burst();
+        b.engine.state.firmware = '50.43.2.0';
+        // Record a real inbound data-characteristic chunk on the session.
+        b.engine.debugReceiveChunk(const [0x01, 0x02, 0x03], role: 'data');
+        b.engine.debugStartHistoricalRefresh();
+        async.elapse(const Duration(seconds: 40));
+        expect(b.engine.state.firmwareDataLocked, isFalse);
       });
     });
   });

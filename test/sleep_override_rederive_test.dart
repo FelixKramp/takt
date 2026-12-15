@@ -294,4 +294,30 @@ void main() {
           reason: source);
     }
   });
+
+  test('editing one day re-derives only that day instead of forcing every '
+      'unfinalized day in history', () async {
+    final app = AppState.forTesting();
+    addTearDown(app.dispose);
+    const otherDay = '2026-09-25';
+    const editedDay = '2026-09-26';
+    await _seedDay(otherDay);
+    await _seedDay(editedDay);
+    await LocalDb.putDayResult(
+      dayId: otherDay,
+      algoVersion: kAlgoVersion,
+      payloadJson: '{"marker":"untouched"}',
+      windowJson: '{}',
+      partial: true, // unfinalized: full run(force: true) would overwrite it
+    );
+    await app.setSleepOverride(
+      editedDay,
+      DateTime(2026, 9, 25, 23, 0),
+      DateTime(2026, 9, 26, 7, 0),
+    );
+    final untouched = await LocalDb.dayResult(otherDay);
+    expect(untouched?['payload_json'], '{"marker":"untouched"}',
+        reason: 'editing one night must not force-recompute every other day');
+    await LocalDb.deleteSleepOverride(editedDay);
+  });
 }

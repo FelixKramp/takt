@@ -2,7 +2,14 @@
 // nie eine erfundene Zahl, und der letzte Wert trägt immer Uhrzeit und Grund.
 enum PulseKind { live, stale, never }
 
-enum PulseReason { notPaired, notConnected, notWorn }
+enum PulseReason {
+  notPaired,
+  notConnected,
+  firmwareLocked,
+  charging,
+  notWorn,
+  noLiveHr,
+}
 
 class LastPulse {
   const LastPulse(this.bpm, this.at);
@@ -34,13 +41,22 @@ PulseState pulseStateOf({
   required LastPulse? last,
   required bool paired,
   required bool connected,
+  bool firmwareLocked = false,
+  bool charging = false,
+  bool? wristOn,
 }) {
   if (live != null) return PulseState(PulseKind.live, bpm: live);
   final reason = !paired
       ? PulseReason.notPaired
       : !connected
           ? PulseReason.notConnected
-          : PulseReason.notWorn;
+          : firmwareLocked
+              ? PulseReason.firmwareLocked
+              : charging
+                  ? PulseReason.charging
+                  : wristOn == false
+                      ? PulseReason.notWorn
+                      : PulseReason.noLiveHr;
   if (last == null) return PulseState(PulseKind.never, reason: reason);
   return PulseState(PulseKind.stale, bpm: last.bpm, at: last.at, reason: reason);
 }

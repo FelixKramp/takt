@@ -1523,6 +1523,10 @@ class LocalDb {
     await _ensureDayResultPartialColumn(db);
     await _createNotifFired(db);
     await _createNotifSlots(db);
+    // TAKT (Feature 17): Lokale Bewegungs-Fingerabdrücke für Übungserkennung.
+    await _createTaktRepTemplates(db);
+    // TAKT (Feature 18): Lokale Gym-Trainingspläne.
+    await _createTaktWorkoutPlans(db);
     await _createAlarmSchedule(db);
     // CREATE TABLE IF NOT EXISTS on the every-open repair path, no schema
     // version bump needed — additive, no backfill (see _createImportedWorkout
@@ -5128,6 +5132,200 @@ class LocalDb {
     }
   }
 
+  /// TAKT: Persist standard Bluetooth Heart Rate Service (0x2A37) HR + RR
+  /// readings from a firmware-locked band into `samples`, `decoded_onehz`,
+  /// `decoded_rr`, `device_coverage`, `rec_ts_hw`, and `capture` freshness in
+  /// one atomic commit-gated transaction.
+  ///
+  /// - Never overwrites an existing WHOOP or non-0x2A37 row (`ax IS NOT NULL OR
+  ///   counter != 0 OR source IS NOT NULL`).
+  /// - Writes `ax/ay/az = NULL`, `counter = 0`, `source = NULL`, and
+  ///   `device_family` so the primary band's baseline continuity is preserved.
+  /// - Never touches `counter_hw` or `strap_trim`.
+  /// - Optional [extraCursors] are committed atomically inside the same
+  ///   commit-gated transaction (even if all samples were skipped/protected).
+  static Future<int> commitStandardHrBatch(
+    List<Sample> samples, {
+    String deviceFamily = 'gen5',
+    String deviceId = kPrimaryDeviceId,
+    int? resetGeneration,
+    Map<String, String>? extraCursors,
+  }) =>
+      _withCommitGate(() => _commitStandardHrBatchLocked(
+            samples,
+            deviceFamily: deviceFamily,
+            deviceId: deviceId,
+            resetGeneration: resetGeneration,
+            extraCursors: extraCursors,
+          ));
+
+  /// TAKT: True when [fromSec, toSec] contains at least one standard BLE HRS
+  /// (`0x2A37`) HR-only row written by [commitStandardHrBatch] (`counter = 0`,
+  /// `hr > 0`, `ax IS NULL`, `source IS NULL`). Uses the `(device_id, ts_ms)`
+  /// primary key index.
+  static Future<bool> hasStandardHrInRange(
+    int fromSec,
+    int toSec, {
+    String deviceId = kPrimaryDeviceId,
+  }) async {
+    if (toSec < fromSec) return false;
+    final db = await instance;
+    final rows = await db.rawQuery(
+      'SELECT 1 FROM decoded_onehz '
+      'WHERE device_id = ? AND ts_ms >= ? AND ts_ms <= ? '
+      'AND counter = 0 AND hr > 0 AND ax IS NULL AND source IS NULL LIMIT 1',
+      [deviceId, fromSec * 1000, toSec * 1000],
+    );
+    return rows.isNotEmpty;
+  }
+
+  static Future<int> _commitStandardHrBatchLocked(
+    List<Sample> samples, {
+    required String deviceFamily,
+    required String deviceId,
+    int? resetGeneration,
+    Map<String, String>? extraCursors,
+  }) async {
+    if (resetGeneration == null
+        ? ResetGate.active
+        : ResetGate.changedSince(resetGeneration)) {
+      throw StateError('data reset in progress');
+    }
+    final hasExtraCursors = extraCursors != null && extraCursors.isNotEmpty;
+    if (samples.isEmpty && !hasExtraCursors) return 0;
+
+    // Coalesce multiple notifications within the same wall-clock second and
+    // drop non-physiological HR / RR outliers before touching SQLite.
+    final bySec = <int, ({int hr, List<int> rr})>{};
+    for (final s in samples) {
+      if (s.tsEpoch <= 0 || s.hr < 25 || s.hr > 230) continue;
+      final existing = bySec[s.tsEpoch];
+      final rr = existing?.rr ?? <int>[];
+      for (final beat in s.rrIntervalsMs) {
+        if (beat >= 250 && beat <= 2500 && rr.length < 8) {
+          rr.add(beat);
+        }
+      }
+      bySec[s.tsEpoch] = (hr: s.hr, rr: rr);
+    }
+    if (bySec.isEmpty && !hasExtraCursors) return 0;
+
+    final secs = bySec.keys.toList()..sort();
+    final merged = <Sample>[
+      for (final sec in secs)
+        Sample(
+          tsEpoch: sec,
+          counter: 0,
+          hr: bySec[sec]!.hr,
+          rrIntervalsMs: bySec[sec]!.rr,
+        ),
+    ];
+
+    final db = await instance;
+    return db.transaction<int>((txn) async {
+      var written = 0;
+      if (merged.isNotEmpty) {
+        // Never overwrite an existing WHOOP or non-0x2A37 record (carrying
+        // real accel, a strap counter, or an explicit secondary/import source).
+        final minTsMs = merged.first.tsEpoch * 1000;
+        final maxTsMs = merged.last.tsEpoch * 1000;
+        final existingProtected = await txn.rawQuery(
+          'SELECT ts_ms FROM decoded_onehz '
+          'WHERE device_id = ? AND ts_ms >= ? AND ts_ms <= ? '
+          'AND (ax IS NOT NULL OR counter != 0 OR source IS NOT NULL)',
+          [deviceId, minTsMs, maxTsMs],
+        );
+        final protectedTsMs = <int>{
+          for (final r in existingProtected)
+            if (r['ts_ms'] is num) (r['ts_ms'] as num).toInt(),
+        };
+
+        final toWrite = protectedTsMs.isEmpty
+            ? merged
+            : [
+                for (final s in merged)
+                  if (!protectedTsMs.contains(s.tsEpoch * 1000)) s,
+              ];
+        if (toWrite.isNotEmpty) {
+          const chunkOps = 4000;
+          var batch = txn.batch();
+          var ops = 0;
+          Future<void> flushChunk() async {
+            if (ops == 0) return;
+            await batch.commit(noResult: true);
+            batch = txn.batch();
+            ops = 0;
+          }
+
+          final sampleSecs = List<int>.filled(toWrite.length, 0);
+          for (var i = 0; i < toWrite.length; i++) {
+            final s = toWrite[i];
+            final recTs = s.tsEpoch;
+            sampleSecs[i] = recTs;
+            batch.insert(
+              'samples',
+              {
+                'device_id': deviceId,
+                'ts_ms': recTs * 1000,
+                'counter': 0,
+                ...s.toDbMap(),
+              },
+              conflictAlgorithm: ConflictAlgorithm.ignore,
+            );
+            batch.insert(
+              'decoded_onehz',
+              {
+                'device_id': deviceId,
+                'ts_ms': recTs * 1000,
+                'rec_ts': recTs,
+                'counter': 0,
+                'hr': s.hr,
+                'ax': null,
+                'ay': null,
+                'az': null,
+                'device_family': deviceFamily,
+              },
+              conflictAlgorithm: ConflictAlgorithm.replace,
+            );
+            ops += 2 +
+                _queueRrBeats(
+                  batch,
+                  recTs,
+                  s,
+                  deviceFamily: deviceFamily,
+                  deviceId: deviceId,
+                );
+            if (ops >= chunkOps) await flushChunk();
+          }
+          await flushChunk();
+
+          await _extendCoverageVia(
+            txn,
+            deviceId: deviceId,
+            samples: toWrite,
+            sampleSecs: sampleSecs,
+            deviceFamily: deviceFamily,
+          );
+
+          final maxRecTs = toWrite.last.tsEpoch;
+          final kRecTs = cursorKeyFor('rec_ts_hw', deviceId);
+          final prevRecTs = await _cursorIntVia(txn, kRecTs) ?? 0;
+          if (maxRecTs > prevRecTs) {
+            await setCursor(kRecTs, '$maxRecTs', txn: txn);
+          }
+          await _writeCaptureFreshnessEpoch(txn, maxRecTs);
+          written = toWrite.length;
+        }
+      }
+      if (hasExtraCursors) {
+        for (final entry in extraCursors.entries) {
+          await setCursor(entry.key, entry.value, txn: txn);
+        }
+      }
+      return written;
+    });
+  }
+
   // ── DERIVED STORE (permanent, rich) ────────────────────────────────────────
   // The on-device analytics output, keyed by physiological day (wake-to-wake;
   // the `date` label is edge-supplied, display-only). These rows are PERMANENT —
@@ -5573,6 +5771,140 @@ class LocalDb {
         created_at INTEGER NOT NULL
       )
     ''');
+    // TAKT (Feature 17): Lokale Bewegungs-Fingerabdrücke (Stufe 2).
+    await _createTaktRepTemplates(db);
+    // TAKT (Feature 18): Lokale Gym-Trainingspläne.
+    await _createTaktWorkoutPlans(db);
+  }
+
+  /// TAKT (Feature 18): Gespeicherte Gym-/Krafttrainingspläne (lokal & Claude-Import).
+  static Future<void> _createTaktWorkoutPlans(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS takt_workout_plan (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        goal TEXT,
+        source TEXT NOT NULL DEFAULT 'manual',
+        notes TEXT,
+        exercises_json TEXT NOT NULL,
+        sort_order INTEGER NOT NULL DEFAULT 0,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_takt_workout_plan_order '
+      'ON takt_workout_plan(sort_order, updated_at)',
+    );
+  }
+
+  static Future<List<Map<String, Object?>>> loadTaktWorkoutPlans() async {
+    final db = await instance;
+    return db.query(
+      'takt_workout_plan',
+      orderBy: 'sort_order ASC, updated_at DESC',
+    );
+  }
+
+  static Future<void> saveTaktWorkoutPlan(Map<String, Object?> row) async {
+    final db = await instance;
+    await db.insert(
+      'takt_workout_plan',
+      row,
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<void> deleteTaktWorkoutPlan(String id) async {
+    final db = await instance;
+    await db.delete(
+      'takt_workout_plan',
+      where: 'id = ?',
+      whereArgs: [id],
+    );
+  }
+
+  /// TAKT (Feature 17): Rein lokale Bewegungs-Fingerabdrücke pro
+  /// `(exercise_key, wear_location)` für die lokale Übungserkennung (R14, W13).
+  static Future<void> _createTaktRepTemplates(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS takt_rep_template (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        exercise_key TEXT NOT NULL,
+        wear_location TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        has_gyro INTEGER NOT NULL DEFAULT 0,
+        cycle_json TEXT NOT NULL,
+        features_json TEXT NOT NULL,
+        reps INTEGER NOT NULL,
+        created_at INTEGER NOT NULL
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_takt_rep_tpl_wear_ex '
+      'ON takt_rep_template(wear_location, exercise_key, created_at)',
+    );
+  }
+
+  /// Speichert einen lokalen Bewegungs-Fingerabdruck und hält höchstens
+  /// [maxPerExercise] neueste Muster pro `(exercise_key, wear_location)` (R14).
+  static Future<void> saveTaktRepTemplate(
+    Map<String, Object?> row, {
+    int maxPerExercise = 10,
+  }) async {
+    final db = await instance;
+    await db.transaction((txn) async {
+      await txn.insert('takt_rep_template', row);
+      final ex = row['exercise_key'];
+      final wear = row['wear_location'];
+      if (ex is String && wear is String) {
+        final existing = await txn.query(
+          'takt_rep_template',
+          columns: ['id'],
+          where: 'exercise_key = ? AND wear_location = ?',
+          whereArgs: [ex, wear],
+          orderBy: 'created_at DESC, id DESC',
+        );
+        if (existing.length > maxPerExercise) {
+          final dropIds = [
+            for (var i = maxPerExercise; i < existing.length; i++)
+              existing[i]['id'],
+          ];
+          for (final id in dropIds) {
+            await txn.delete(
+              'takt_rep_template',
+              where: 'id = ?',
+              whereArgs: [id],
+            );
+          }
+        }
+      }
+    });
+  }
+
+  static Future<List<Map<String, Object?>>> taktRepTemplatesForWear(
+    String wearLocation,
+  ) async {
+    final db = await instance;
+    return db.query(
+      'takt_rep_template',
+      where: 'wear_location = ?',
+      whereArgs: [wearLocation],
+      orderBy: 'created_at DESC, id DESC',
+    );
+  }
+
+  static Future<void> deleteAllTaktRepTemplates({String? exerciseKey}) async {
+    final db = await instance;
+    if (exerciseKey != null) {
+      await db.delete(
+        'takt_rep_template',
+        where: 'exercise_key = ?',
+        whereArgs: [exerciseKey],
+      );
+    } else {
+      await db.delete('takt_rep_template');
+    }
   }
 
   /// Append the sets of one strength session, in log order. Idempotent by
@@ -7146,6 +7478,14 @@ class LocalDb {
       if (recTs > latest) latest = recTs;
     }
     if (latest <= 0) return;
+    await _writeCaptureFreshnessEpoch(txn, latest);
+  }
+
+  static Future<void> _writeCaptureFreshnessEpoch(
+    DatabaseExecutor txn,
+    int latest,
+  ) async {
+    if (latest <= 0) return;
     final prevRows = await txn.query(
       'compute_freshness',
       where: 'key = ?',
@@ -7162,6 +7502,8 @@ class LocalDb {
         payload = const {};
       }
     }
+    final prevLatest = (payload['latest_raw_rec_ts'] as num?)?.toInt() ?? 0;
+    if (latest < prevLatest) return;
     payload = {
       ...payload,
       'latest_raw_rec_ts': latest,
@@ -13774,11 +14116,17 @@ class LocalDb {
       // without the stamp fall back to the band's edge.
       final edgeSec =
           (decoded['data_edge_sec'] as num?)?.toInt() ?? bandEdgeSec;
+      // TAKT: Manuelle oder bestätigte Schlafzeiten vom Nutzer sind sofort
+      // abgeschlossen, genau wie SLEEP_REJECTED.
+      final sleepSource = decoded['sleep_source'];
+      final userConfirmed =
+          sleepSource == 'manual' || sleepSource == 'confirmed';
       if (dayId == today) {
         recoveryState = recoveryStateOf(
           wakeSec: wakeSec,
           dataEdgeSec: edgeSec,
           nowSec: nowSec,
+          userConfirmed: userConfirmed,
         )?.wire;
       }
       final flags = decoded['flags'];
@@ -13793,6 +14141,7 @@ class LocalDb {
             sleepOffsetSec: wakeSec,
             dataEdgeSec: edgeSec,
             nowSec: nowSec,
+            userConfirmed: userConfirmed,
           )) {
         // When the give-up lands; getToday re-checks then, since a quiet
         // strap triggers no derive to do it.

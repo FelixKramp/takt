@@ -18,6 +18,9 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../l10n/app_localizations.dart';
+// TAKT (Feature 18): Gym-Trainingspläne im Krafttraining-Setup.
+import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
+import '../../takt/plans/plan_setup_section.dart' show TaktPlanSetupSection;
 import '../grammar.dart';
 import '../theme.dart';
 import 'catalogue.dart';
@@ -35,11 +38,16 @@ class ActivitySetup extends StatefulWidget {
   /// real connection state and the user's own lifting history.
   final ActivityHost host;
 
+  /// TAKT (Feature 18): Optional vorausgewählter Trainingsplan (z. B. beim
+  /// Direktstart aus Gesundheit → Training).
+  final TaktWorkoutPlan? initialPlan;
+
   const ActivitySetup(
     this.a, {
     super.key,
     this.weightKg,
     this.host = ActivityHost.none,
+    this.initialPlan,
   });
 
   @override
@@ -56,6 +64,9 @@ class _ActivitySetupState extends State<ActivitySetup> {
   int _workSec = 45;
   int _restSec = 30;
   int _rounds = 8;
+
+  // TAKT (Feature 18): Optional gewählter Gym-Trainingsplan für Track.sets.
+  late TaktWorkoutPlan? _selectedPlan = widget.initialPlan;
 
   bool _starting = false;
   bool _refused = false;
@@ -75,6 +86,7 @@ class _ActivitySetupState extends State<ActivitySetup> {
     });
     if (!ok) return;
     final interval = widget.a.track == Track.interval;
+    final activePlan = widget.a.track == Track.sets ? _selectedPlan : null;
     // The draft opens with the session, not with the screen: everything the
     // user types from here belongs to the session, and has to survive the
     // screen being minimised or the process being killed.
@@ -85,6 +97,9 @@ class _ActivitySetupState extends State<ActivitySetup> {
           workSec: interval ? _workSec : null,
           restSec: interval ? _restSec : null,
           rounds: interval ? _rounds : null);
+      if (activePlan != null) {
+        LiveDraft.current?.put('takt_plan', activePlan.toDbRow());
+      }
     }
     await Navigator.of(context).pushReplacement(MaterialPageRoute(
       // Passed straight through too, not just via the draft above: a caller
@@ -97,7 +112,8 @@ class _ActivitySetupState extends State<ActivitySetup> {
           host: widget.host,
           intervalWorkSec: interval ? _workSec : null,
           intervalRestSec: interval ? _restSec : null,
-          intervalRounds: interval ? _rounds : null),
+          intervalRounds: interval ? _rounds : null,
+          workoutPlan: activePlan),
     ));
   }
 
@@ -195,6 +211,13 @@ class _ActivitySetupState extends State<ActivitySetup> {
                         l),
                   ]),
                 ),
+                if (a.track == Track.sets) ...[
+                  const SizedBox(height: S.x4),
+                  TaktPlanSetupSection(
+                    selected: _selectedPlan,
+                    onChanged: (plan) => setState(() => _selectedPlan = plan),
+                  ),
+                ],
                 if (a.track == Track.interval) ...[
                   const SizedBox(height: S.x4),
                   Surface(

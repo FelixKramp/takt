@@ -301,6 +301,7 @@ List<ExceptionNotice> dueExceptionNotices(
 /// whole decision `DerivationEngine._runNotifications` makes, minus the I/O.
 /// The engine reads the three inputs below and emits what this returns.
 ///
+/// [irregularBeats] is the number of beats behind [irregularFlag] (TAKT).
 /// [irregularFlag] and [storedReadiness] are the `metric_series` values for
 /// the ANCHOR day (the rollup's newest row, [exceptionAnchor]); [pin] is the
 /// frozen morning headline, whatever day it is pinned to.
@@ -325,10 +326,19 @@ List<ExceptionNotice> dueExceptionNotices(
 /// The three overnight detectors are dated by THEIR OWN entry — the newest
 /// settled night — never by the anchor: that row is usually today's, still
 /// settling, and not the night the verdict is about.
+/// TAKT 24.11.: So viele Herzschläge braucht der Rhythmus-Check, bevor er
+/// melden darf, etwa drei Stunden. Der Check rechnet über den Kalendertag und
+/// sieht kurz nach Mitternacht nur ein kleines Stück Schlaf. Über alle
+/// gespeicherten Tage schlug er auf höchstens 2497 Schlägen an (bis 45 Minuten)
+/// und ab 60 Minuten an keinem Tag mehr. Betrifft nur die Meldung, nicht den
+/// gespeicherten Wert.
+const int kIrregularNoticeMinBeats = 10000;
+
 List<ExceptionNotice> planExceptionNotices(
   Map<String, dynamic> cd, {
   required String today,
   double? irregularFlag,
+  int? irregularBeats,
   ({String day, int value})? pin,
   double? storedReadiness,
 }) {
@@ -339,7 +349,10 @@ List<ExceptionNotice> planExceptionNotices(
     // 24/7 irregular-rhythm SCREEN (not a diagnosis). Not a night's verdict,
     // so it does not wait for the night to settle: a day with no detected
     // sleep never settles, and waiting would lose the screen entirely.
-    if (irregularFlag == 1.0) {
+    //
+    // TAKT 24.11.: aber auf genug Schläge. Unbekannte Anzahl unterdrückt nichts.
+    if (irregularFlag == 1.0 &&
+        (irregularBeats == null || irregularBeats >= kIrregularNoticeMinBeats)) {
       findings.add(Finding(FindingKind.irregularRhythm, date));
     }
     // LOW READINESS — the ring's number, judged the way the log judges it.

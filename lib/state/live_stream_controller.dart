@@ -81,6 +81,17 @@ class LiveStreamController {
 
   bool _movementSampling = false;
 
+  /// TAKT (Feature 17): Live strength rep tracking (IMU owner while an active
+  /// strength workout runs, including locked-screen pocket mode via Android
+  /// EdgeTrackingService; strictly gated on `workoutType != null`).
+  bool _strengthRepTracking = false;
+
+  void setStrengthRepTracking(bool active) {
+    if (_strengthRepTracking == active) return;
+    _strengthRepTracking = active;
+    nudge();
+  }
+
   /// Passive strap-step collection: OFF by default on gen5 (#287 decision 1).
   /// A future explicit opt-in requests IMU through this same owner.
   static const bool _passiveStrapSteps = false;
@@ -98,6 +109,7 @@ class LiveStreamController {
       breathing: _breathing(),
       movementSampling: _movementSampling,
       passiveStrapSteps: _passiveStrapSteps,
+      strengthRepTracking: workoutType != null && _strengthRepTracking,
       foreground: !_background(),
     );
   }

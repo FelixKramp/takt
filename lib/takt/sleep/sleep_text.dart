@@ -50,8 +50,11 @@ class SleepText {
   String durationOf(String a, String b) => de ? '$a von $b' : '$a of $b';
   String get notEnoughNights => de ? 'noch nicht genug Nächte' : 'not enough nights yet';
   String get weights => de
-      ? 'Dauer zählt 60 %, Effizienz und Regelmäßigkeit je 20 %. Fehlender Schlaf zählt überproportional.'
-      : 'Duration counts 60 %, efficiency and regularity 20 % each. Missing sleep counts extra.';
+      ? 'Rechts Punkte von 100. Dauer zählt 60 %, Effizienz und Regelmäßigkeit je 20 %. Fehlender Schlaf zählt überproportional.'
+      : 'Points out of 100 on the right. Duration counts 60 %, efficiency and regularity 20 % each. Missing sleep counts extra.';
+  String get weightsNoEfficiency => de
+      ? 'Rechts Punkte von 100. Dauer zählt 75 %, Regelmäßigkeit 25 %. Fehlender Schlaf zählt überproportional.'
+      : 'Points out of 100 on the right. Duration counts 75 %, regularity 25 %. Missing sleep counts extra.';
   String get lastSeven => de ? 'Letzte 7 Nächte' : 'Last 7 nights';
   String get noNight => de
       ? 'Keine Nacht ausgewertet. Trag das Band über Nacht, dann steht hier morgen dein Score.'
@@ -59,6 +62,14 @@ class SleepText {
   String get noNeed => de
       ? 'Noch kein Score: Takt kennt deinen Schlafbedarf erst nach ein paar Nächten.'
       : 'No score yet: Takt learns your sleep need over a few nights.';
+  // TAKT 18.11.: Schlaf anordnen.
+  String get arrange => de ? 'Schlaf anordnen' : 'Arrange Sleep';
+  String get arrangeReset => de ? 'Zurücksetzen' : 'Reset';
+  String get arrangeHint => de
+      ? 'Halten und ziehen. Der Score bleibt oben.'
+      : 'Hold and drag. The score stays on top.';
+  String get sectionUnusual => de ? 'Ungewöhnlich' : 'Unusual';
+  String get sectionLinks => de ? 'Wecker, Körperuhr & mehr' : 'Alarm, body clock & more';
   String get durationNeed => de ? 'Dauer und Bedarf' : 'Duration and need';
   String get sleptLabel => de ? 'Geschlafen' : 'Asleep';
   String get needLabel => de ? 'Bedarf' : 'Need';

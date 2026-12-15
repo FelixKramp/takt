@@ -6,6 +6,7 @@
 import 'package:flutter/material.dart';
 
 import '../ui2/theme.dart';
+import 'pult_tokens.dart';
 
 class TaktLook extends StatelessWidget {
   const TaktLook({super.key, required this.child});
@@ -22,7 +23,8 @@ class TaktLook extends StatelessWidget {
   Widget build(BuildContext c) {
     final p = P.of(c);
     final theme = Theme.of(c);
-    // F6: flache Takt-Knöpfe mit Rand statt grüner Textlinks.
+    final accent = Pult.orangeFor(p.dark);
+    // F6: flache Takt-Knöpfe mit Rand statt grüner Textlinks + Pult-Steuerelemente.
     return _TaktMark(
       child: Theme(
         data: theme.copyWith(
@@ -38,6 +40,40 @@ class TaktLook extends StatelessWidget {
                 side: BorderSide(color: p.line),
               ),
               textStyle: F.cap.copyWith(fontWeight: FontWeight.w600),
+            ),
+          ),
+          switchTheme: SwitchThemeData(
+            thumbColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return C.white;
+              return p.ink3;
+            }),
+            trackColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return accent;
+              return p.bg;
+            }),
+            trackOutlineColor: WidgetStateProperty.resolveWith((states) {
+              if (states.contains(WidgetState.selected)) return accent;
+              return p.line;
+            }),
+          ),
+          sliderTheme: theme.sliderTheme.copyWith(
+            activeTrackColor: accent,
+            thumbColor: accent,
+            inactiveTrackColor: p.line,
+          ),
+          dialogTheme: DialogThemeData(
+            backgroundColor: p.card,
+            surfaceTintColor: Colors.transparent,
+            shape: RoundedRectangleBorder(
+              borderRadius: R.rSm,
+              side: BorderSide(color: p.line),
+            ),
+          ),
+          bottomSheetTheme: BottomSheetThemeData(
+            backgroundColor: p.card,
+            surfaceTintColor: Colors.transparent,
+            shape: const RoundedRectangleBorder(
+              borderRadius: BorderRadius.vertical(top: Radius.circular(R.md)),
             ),
           ),
         ),

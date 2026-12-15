@@ -99,7 +99,11 @@ class _JournalTabState extends State<JournalTab> with RevisionReload {
         outcomeMaps: outcomeMaps,
         numericInsights: numericInsights,
         excludedDates: allExcluded,
-      );
+      ).where((a) =>
+          a.question.showInSheet ||
+          a.yesCount > 0 ||
+          a.noCount > 0 ||
+          a.waitingCount > 0).toList();
 
       if (stillNewest(#journal, token)) {
         setState(() {
@@ -274,15 +278,37 @@ class _JournalTabState extends State<JournalTab> with RevisionReload {
               style: F.body.copyWith(color: p.ink2),
             ),
           )
-        else
-          for (final a in _analyses) ...[
+        else ...[
+          _ImpactHighlightsStrip(analyses: _analyses, t: t),
+          for (final a in _analyses.where((e) => e.hasEnoughDays && e.readinessComparison != null)) ...[
             _HabitEvidenceCard(
+              key: ValueKey('habit-card-${a.question.key}'),
               analysis: a,
               t: t,
-              onTap: () => _openEditQuestion(a.question),
+              onEdit: () => _openEditQuestion(a.question),
             ),
             const SizedBox(height: S.x2),
           ],
+          if (_analyses.any((e) => !e.hasEnoughDays || e.readinessComparison == null)) ...[
+            if (_analyses.any((e) => e.hasEnoughDays && e.readinessComparison != null)) ...[
+              const SizedBox(height: S.x2),
+              Text(
+                t.de ? 'NOCH AM SAMMELN' : 'STILL COLLECTING',
+                style: F.over.copyWith(color: p.ink3),
+              ),
+              const SizedBox(height: S.x2),
+            ],
+            for (final a in _analyses.where((e) => !e.hasEnoughDays || e.readinessComparison == null)) ...[
+              _HabitEvidenceCard(
+                key: ValueKey('habit-card-${a.question.key}'),
+                analysis: a,
+                t: t,
+                onEdit: () => _openEditQuestion(a.question),
+              ),
+              const SizedBox(height: S.x2),
+            ],
+          ],
+        ],
         const SizedBox(height: S.x5),
 
         // 3. Fragenliste & Eigene Fragen (J9-J11, J27)
@@ -351,7 +377,7 @@ class _JournalTabState extends State<JournalTab> with RevisionReload {
             onTap: () => _openEditQuestion(q),
             onToggleSheet: (val) async {
               await _config?.setShowInSheet(q.key, val);
-              setState(() {});
+              await _load();
             },
           ),
           const SizedBox(height: S.x2),
@@ -362,123 +388,178 @@ class _JournalTabState extends State<JournalTab> with RevisionReload {
   }
 }
 
-class _HabitEvidenceCard extends StatelessWidget {
-  const _HabitEvidenceCard({
-    required this.analysis,
-    required this.t,
-    required this.onTap,
-  });
+/// Kompakte Übersicht ganz oben: größter Batterie-Booster & größte Bremse.
+class _ImpactHighlightsStrip extends StatelessWidget {
+  const _ImpactHighlightsStrip({required this.analyses, required this.t});
 
-  final HabitAnalysis analysis;
+  final List<HabitAnalysis> analyses;
   final JournalText t;
-  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final evaluated = [
+      for (final a in analyses)
+        if (a.hasEnoughDays && a.readinessComparison != null) a,
+    ];
+    if (evaluated.isEmpty) return const SizedBox.shrink();
+
+    HabitAnalysis? topBoost;
+    HabitAnalysis? topDrain;
+    for (final a in evaluated) {
+      final d = a.readinessComparison!.diff;
+      if (d > 0.5 && (topBoost == null || d > topBoost.readinessComparison!.diff)) {
+        topBoost = a;
+      }
+      if (d < -0.5 && (topDrain == null || d < topDrain.readinessComparison!.diff)) {
+        topDrain = a;
+      }
+    }
+    if (topBoost == null && topDrain == null) return const SizedBox.shrink();
+
     final p = P.of(context);
-    final q = analysis.question;
-    final rComp = analysis.readinessComparison;
-
-    final (badgeText, rawTone, badgeInk) = switch (analysis.impact) {
-      HabitImpact.helps => (t.helps, C.teal, p.on(C.teal)),
-      HabitImpact.costs => (t.costs, C.red, p.on(C.red)),
-      HabitImpact.noDifference => (t.noDifference, p.ink3, p.ink2),
-      HabitImpact.tooFewDays => (t.tooFewDays, p.ink3, p.ink2),
-    };
-
-    return Surface(
-      onTap: onTap,
-      pad: const EdgeInsets.all(S.x3),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          // Header: Frage-Label + Pult-LED-Badge
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: S.x2,
-            runSpacing: S.x1,
+    Widget tile({
+      required Key key,
+      required IconData icon,
+      required String kicker,
+      required HabitAnalysis item,
+      required Color tone,
+    }) {
+      final diff = item.readinessComparison!.diff;
+      final sign = diff >= 0 ? '+' : '−';
+      final pct = '$sign${displayFixed(diff.abs(), 0)} %';
+      return Expanded(
+        child: Container(
+          key: key,
+          padding: const EdgeInsets.all(S.x3),
+          decoration: BoxDecoration(
+            color: p.card,
+            borderRadius: R.rMd,
+            border: Border.all(color: tone.withValues(alpha: 0.35)),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Row(
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Container(
-                    width: 8,
-                    height: 8,
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      color: rawTone,
-                    ),
-                  ),
-                  const SizedBox(width: S.x2),
-                  Flexible(
+                  Icon(icon, size: 13, color: p.on(tone)),
+                  const SizedBox(width: 5),
+                  Expanded(
                     child: Text(
-                      q.label,
-                      style: F.head.copyWith(color: p.ink, fontWeight: FontWeight.w700),
+                      kicker,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: F.over.copyWith(color: p.on(tone)),
                     ),
                   ),
                 ],
               ),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
-                decoration: BoxDecoration(
-                  color: p.wash(rawTone, strength: 1),
-                  borderRadius: R.rPill,
-                  border: Border.all(color: rawTone.withValues(alpha: 0.35)),
-                ),
-                child: Text(
-                  badgeText,
-                  style: F.cap.copyWith(
-                    color: badgeInk,
-                    fontWeight: FontWeight.w700,
+              const SizedBox(height: 6),
+              StripeDodge(
+                line: true,
+                child: FittedBox(
+                  fit: BoxFit.scaleDown,
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    pct,
+                    maxLines: 1,
+                    style: Pult.digits(24, p.on(tone)),
                   ),
+                ),
+              ),
+              const SizedBox(height: 2),
+              StripeDodge(
+                line: true,
+                child: Text(
+                  item.question.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w600),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: S.x2),
+        ),
+      );
+    }
 
-          // Wenn genug Tage: Batterie-Vergleich mit Balken & Punktmatrix-Delta (J12)
-          if (analysis.hasEnoughDays && rComp != null) ...[
-            Wrap(
-              alignment: WrapAlignment.spaceBetween,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              spacing: S.x2,
-              runSpacing: 4,
+    return Padding(
+      padding: const EdgeInsets.only(bottom: S.x3),
+      child: Row(
+        children: [
+          if (topBoost != null)
+            tile(
+              key: const ValueKey('journal-top-booster'),
+              icon: LucideIcons.trendingUp,
+              kicker: t.de ? 'BOOSTER' : 'TOP BOOST',
+              item: topBoost,
+              tone: C.teal,
+            ),
+          if (topBoost != null && topDrain != null) const SizedBox(width: S.x2),
+          if (topDrain != null)
+            tile(
+              key: const ValueKey('journal-top-drain'),
+              icon: LucideIcons.trendingDown,
+              kicker: t.de ? 'BREMSE' : 'TOP DRAIN',
+              item: topDrain,
+              tone: C.red,
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _HabitEvidenceCard extends StatefulWidget {
+  const _HabitEvidenceCard({
+    super.key,
+    required this.analysis,
+    required this.t,
+    required this.onEdit,
+  });
+
+  final HabitAnalysis analysis;
+  final JournalText t;
+  final VoidCallback onEdit;
+
+  @override
+  State<_HabitEvidenceCard> createState() => _HabitEvidenceCardState();
+}
+
+class _HabitEvidenceCardState extends State<_HabitEvidenceCard> {
+  bool _expanded = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = P.of(context);
+    final analysis = widget.analysis;
+    final t = widget.t;
+    final q = analysis.question;
+    final rComp = analysis.readinessComparison;
+    final evaluated = analysis.hasEnoughDays && rComp != null;
+
+    if (!evaluated) {
+      return Surface(
+        onTap: widget.onEdit,
+        pad: const EdgeInsets.all(S.x3),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Row(
               children: [
-                Text(t.batteryNextMorning, style: F.cap.copyWith(color: p.ink2)),
-                StripeDodge(
-                  line: true,
-                  child: Text(
-                    t.diffPoints(rComp.diff),
-                    style: Pult.digits(
-                      18,
-                      rComp.diff >= 0 ? p.on(C.teal) : p.on(C.red),
+                Expanded(
+                  child: StripeDodge(
+                    line: true,
+                    child: Text(
+                      q.label,
+                      style: F.body.copyWith(color: p.ink, fontWeight: FontWeight.w600),
                     ),
                   ),
                 ),
+                const SizedBox(width: S.x2),
+                Icon(LucideIcons.chevronRight, size: 16, color: p.ink3),
               ],
             ),
             const SizedBox(height: S.x2),
-            _CompareTrack(
-              label: t.yes,
-              avgPct: rComp.yesAvg,
-              days: analysis.yesCount,
-              daysSuffix: t.daysCount,
-              accent: rComp.diff >= 0 ? C.teal : Pult.orange,
-            ),
-            const SizedBox(height: S.x1),
-            _CompareTrack(
-              label: t.no,
-              avgPct: rComp.noAvg,
-              days: analysis.noCount,
-              daysSuffix: t.daysCount,
-              accent: p.ink3,
-            ),
-            const SizedBox(height: S.x2),
-            _SubMetricsRow(analysis: analysis, t: t),
-          ] else ...[
-            // Wenn zu wenig Tage (J13): Pult-LED-Fortschrittsreihe + Zählstand
             _DayProgressPips(
               yesLabel: t.yes,
               noLabel: t.no,
@@ -490,12 +571,172 @@ class _HabitEvidenceCard extends StatelessWidget {
               line: true,
               child: Text(
                 t.countStatus(analysis.yesCount, 5, analysis.noCount, 5),
-                style: F.cap.copyWith(color: p.ink2),
+                style: F.cap.copyWith(color: p.ink3),
               ),
+            ),
+            if (analysis.waitingCount > 0) ...[
+              const SizedBox(height: S.x1),
+              StripeDodge(
+                line: true,
+                child: Text(
+                  t.waiting(analysis.waitingCount),
+                  key: ValueKey('journal-waiting-${analysis.question.key}'),
+                  style: F.cap.copyWith(color: p.ink3),
+                ),
+              ),
+            ],
+          ],
+        ),
+      );
+    }
+
+    final diff = rComp.diff;
+    final isPos = diff > 0.5;
+    final isNeg = diff < -0.5;
+    final Color rawTone = switch (analysis.impact) {
+      HabitImpact.helps => C.teal,
+      HabitImpact.costs => C.red,
+      _ => isPos ? C.teal : (isNeg ? C.red : p.ink3),
+    };
+    final Color accentInk = switch (analysis.impact) {
+      HabitImpact.helps => p.on(C.teal),
+      HabitImpact.costs => p.on(C.red),
+      _ => isPos ? p.on(C.teal) : (isNeg ? p.on(C.red) : p.ink2),
+    };
+    final String badgeText = switch (analysis.impact) {
+      HabitImpact.helps => t.helps,
+      HabitImpact.costs => t.costs,
+      HabitImpact.noDifference => t.noDifference,
+      HabitImpact.tooFewDays => t.tooFewDays,
+    };
+    final String heroPct = diff.abs() < 0.5
+        ? '±0 %'
+        : '${diff > 0 ? '+' : '−'}${displayFixed(diff.abs(), 0)} %';
+
+    return Surface(
+      key: ValueKey('journal-impact-card-${q.key}'),
+      onTap: () => setState(() => _expanded = !_expanded),
+      pad: const EdgeInsets.all(S.x3),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          // Zeile 1: Gewohnheit + klares Batterie-Hero-Delta im Fokus
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    StripeDodge(
+                      line: true,
+                      child: Text(
+                        q.label,
+                        style: F.head.copyWith(color: p.ink, fontWeight: FontWeight.w700),
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 7,
+                          height: 7,
+                          decoration: BoxDecoration(
+                            shape: BoxShape.circle,
+                            color: rawTone,
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Flexible(
+                          child: Text(
+                            badgeText,
+                            style: F.cap.copyWith(
+                              color: accentInk,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: S.x2),
+              Column(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  StripeDodge(
+                    line: true,
+                    align: 1,
+                    child: FittedBox(
+                      fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
+                      child: Text(
+                        heroPct,
+                        maxLines: 1,
+                        key: ValueKey('journal-impact-pct-${q.key}'),
+                        style: Pult.digits(26, accentInk),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    t.de ? 'Batterie' : 'Battery',
+                    style: F.over.copyWith(color: p.ink3),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: S.x2 + 2),
+
+          // Zeile 2: Tug-of-War Impact-Balken ab Mitte (0 %)
+          _ImpactTugBar(
+            key: ValueKey('journal-impact-bar-${q.key}'),
+            diffPct: diff,
+            positiveColor: p.on(C.teal),
+            negativeColor: p.on(C.red),
+          ),
+
+          // Zeile 3: Neben-Effekte (HRV, Ruhepuls, Schlaf) ohne Tages-Ballast
+          _SubMetricsRow(analysis: analysis, t: t),
+
+          // Optional aufklappbare Details (nur wenn der Nutzer sie sehen will)
+          if (_expanded) ...[
+            const SizedBox(height: S.x2 + 2),
+            Divider(color: p.line, height: 1),
+            const SizedBox(height: S.x2),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: S.x2,
+              runSpacing: S.x1,
+              children: [
+                StripeDodge(
+                  line: true,
+                  child: Text(
+                    t.de
+                        ? 'Mit: ${displayFixed(rComp.yesAvg, 0)} % (${analysis.yesCount} T.) · Ohne: ${displayFixed(rComp.noAvg, 0)} % (${analysis.noCount} T.)'
+                        : 'With: ${displayFixed(rComp.yesAvg, 0)}% (${analysis.yesCount}d) · Without: ${displayFixed(rComp.noAvg, 0)}% (${analysis.noCount}d)',
+                    key: ValueKey('journal-impact-details-${q.key}'),
+                    style: F.cap.copyWith(color: p.ink2),
+                  ),
+                ),
+                Pressable(
+                  onTap: widget.onEdit,
+                  child: Text(
+                    t.de ? 'Bearbeiten' : 'Edit',
+                    style: F.cap.copyWith(
+                      color: Pult.orangeFor(p.dark),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ],
           if (analysis.waitingCount > 0) ...[
-            const SizedBox(height: S.x1),
+            const SizedBox(height: S.x1 + 2),
             StripeDodge(
               line: true,
               child: Text(
@@ -511,69 +752,78 @@ class _HabitEvidenceCard extends StatelessWidget {
   }
 }
 
-class _CompareTrack extends StatelessWidget {
-  const _CompareTrack({
-    required this.label,
-    required this.avgPct,
-    required this.days,
-    required this.daysSuffix,
-    required this.accent,
+/// Zentrierter Tug-of-War-Balken für den Batterie-Einfluss (−15 % bis +15 %):
+/// Positive Effekte wachsen nach rechts (Teal), negative nach links (Rot).
+class _ImpactTugBar extends StatelessWidget {
+  const _ImpactTugBar({
+    super.key,
+    required this.diffPct,
+    required this.positiveColor,
+    required this.negativeColor,
   });
 
-  final String label;
-  final double avgPct;
-  final int days;
-  final String daysSuffix;
-  final Color accent;
+  final double diffPct;
+  final Color positiveColor;
+  final Color negativeColor;
+
+  static const double _maxScale = 15.0;
 
   @override
   Widget build(BuildContext context) {
     final p = P.of(context);
-    final fill = (avgPct / 100).clamp(0.0, 1.0);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: S.x2, vertical: 7),
-      decoration: BoxDecoration(
-        color: p.bg,
-        borderRadius: R.rSm,
-        border: Border.all(color: p.line),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: S.x2,
-            runSpacing: 2,
+    final mag = (diffPct.abs() / _maxScale).clamp(0.0, 1.0);
+    final positive = diffPct >= 0;
+
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final w = constraints.maxWidth;
+        final half = w / 2;
+        if (half <= 6) return const SizedBox(height: 12);
+        final barW = mag < 0.02 ? 0.0 : (mag * (half - 2)).clamp(4.0, half - 2);
+        final left = positive ? half + 1 : half - 1 - barW;
+        final barColor = positive ? positiveColor : negativeColor;
+
+        return SizedBox(
+          height: 12,
+          width: w,
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              StripeDodge(
-                line: true,
-                child: Text(
-                  '$label · ${displayFixed(avgPct, 0)} %',
-                  style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w600),
+              Container(
+                height: 6,
+                decoration: BoxDecoration(
+                  color: p.track,
+                  borderRadius: R.rPill,
                 ),
               ),
-              StripeDodge(
-                line: true,
-                child: Text(
-                  '$days $daysSuffix',
-                  style: F.cap.copyWith(color: p.ink3),
+              if (barW > 0)
+                Positioned(
+                  left: left,
+                  width: barW,
+                  height: 6,
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: barColor,
+                      borderRadius: R.rPill,
+                    ),
+                  ),
+                ),
+              // 0-%-Mittelmarke
+              Positioned(
+                left: half - 1,
+                width: 2,
+                height: 12,
+                child: Container(
+                  decoration: BoxDecoration(
+                    color: p.ink3.withValues(alpha: 0.65),
+                    borderRadius: R.rPill,
+                  ),
                 ),
               ),
             ],
           ),
-          const SizedBox(height: 5),
-          ClipRRect(
-            borderRadius: R.rPill,
-            child: LinearProgressIndicator(
-              value: fill,
-              minHeight: 5,
-              backgroundColor: p.track,
-              valueColor: AlwaysStoppedAnimation<Color>(accent),
-            ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -637,40 +887,73 @@ class _SubMetricsRow extends StatelessWidget {
     final p = P.of(context);
     final items = <Widget>[];
 
-    Widget chip(String text) => Container(
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-          decoration: BoxDecoration(
-            color: p.bg,
-            borderRadius: R.rSm,
-            border: Border.all(color: p.line),
+    Widget chip(String label, String deltaText, {required bool? positive}) {
+      final Color valColor = positive == null
+          ? p.ink2
+          : (positive ? p.on(C.teal) : p.on(C.red));
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        decoration: BoxDecoration(
+          color: p.bg,
+          borderRadius: R.rSm,
+          border: Border.all(color: p.line),
+        ),
+        child: StripeDodge(
+          line: true,
+          child: Text.rich(
+            TextSpan(
+              children: [
+                TextSpan(text: '$label ', style: F.over.copyWith(color: p.ink3)),
+                TextSpan(
+                  text: deltaText,
+                  style: F.cap.copyWith(color: valColor, fontWeight: FontWeight.w700),
+                ),
+              ],
+            ),
           ),
-          child: StripeDodge(
-            line: true,
-            child: Text(text, style: F.cap.copyWith(color: p.ink2)),
-          ),
-        );
+        ),
+      );
+    }
 
     final hrv = analysis.hrvComparison;
     if (hrv != null) {
-      items.add(chip('${t.hrv}: ${hrv.diff >= 0 ? '+' : ''}${displayFixed(hrv.diff, 1)} ms'));
+      final sign = hrv.diff >= 0 ? '+' : '−';
+      items.add(chip(
+        t.hrv,
+        '$sign${displayFixed(hrv.diff.abs(), 1)} ms',
+        positive: hrv.diff.abs() < 0.5 ? null : hrv.diff > 0,
+      ));
     }
 
     final rhr = analysis.rhrComparison;
     if (rhr != null) {
-      items.add(chip('${t.rhr}: ${rhr.diff >= 0 ? '+' : ''}${displayFixed(rhr.diff, 1)} bpm'));
+      final sign = rhr.diff >= 0 ? '+' : '−';
+      items.add(chip(
+        t.rhr,
+        '$sign${displayFixed(rhr.diff.abs(), 1)} bpm',
+        positive: rhr.diff.abs() < 0.3 ? null : rhr.diff < 0,
+      ));
     }
 
     final eff = analysis.efficiencyComparison;
     if (eff != null) {
-      items.add(chip('${t.sleepEfficiency}: ${eff.diff >= 0 ? '+' : ''}${displayFixed(eff.diff, 1)} %'));
+      final sign = eff.diff >= 0 ? '+' : '−';
+      items.add(chip(
+        t.sleepEfficiency,
+        '$sign${displayFixed(eff.diff.abs(), 1)} %',
+        positive: eff.diff.abs() < 0.5 ? null : eff.diff > 0,
+      ));
     }
 
     if (items.isEmpty) return const SizedBox.shrink();
 
-    return Wrap(
-      spacing: S.x1 + 2,
-      runSpacing: S.x1,
-      children: items,
+    return Padding(
+      padding: const EdgeInsets.only(top: S.x2),
+      child: Wrap(
+        spacing: S.x1 + 2,
+        runSpacing: S.x1,
+        children: items,
+      ),
     );
   }
 }
@@ -715,18 +998,24 @@ class _QuestionConfigTile extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  question.label,
-                  style: F.body.copyWith(
-                    color: question.hidden ? p.ink2 : p.ink,
-                    fontWeight: active ? FontWeight.w600 : FontWeight.w400,
-                    decoration: question.hidden ? TextDecoration.lineThrough : null,
+                StripeDodge(
+                  line: true,
+                  child: Text(
+                    question.label,
+                    style: F.body.copyWith(
+                      color: question.hidden ? p.ink2 : p.ink,
+                      fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+                      decoration: question.hidden ? TextDecoration.lineThrough : null,
+                    ),
                   ),
                 ),
                 if (question.customLabel != null && question.customLabel!.isNotEmpty)
-                  Text(
-                    '(${question.defaultLabel})',
-                    style: F.cap.copyWith(color: p.ink2),
+                  StripeDodge(
+                    line: true,
+                    child: Text(
+                      '(${question.defaultLabel})',
+                      style: F.cap.copyWith(color: p.ink2),
+                    ),
                   ),
               ],
             ),

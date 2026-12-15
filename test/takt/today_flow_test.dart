@@ -117,6 +117,78 @@ void main() {
     });
   });
 
+  group('TAKT: Belastungs-Ladebalken (activityStrainWaitStatus)', () {
+    final endDt = DateTime(2026, 12, 8, 21, 0);
+    final endSec = endDt.millisecondsSinceEpoch ~/ 1000;
+
+    test('zählt 30 Minuten nach Ende herunter und füllt den Fortschrittsbalken', () {
+      final justEnded = activityStrainWaitStatus(
+        endTs: endSec,
+        now: endDt,
+      );
+      expect(justEnded.phase, ActivityStrainWaitPhase.waitingSettle);
+      expect(justEnded.remainingMin, 30);
+      expect(justEnded.progress, closeTo(0.06, 0.001));
+
+      final mid = activityStrainWaitStatus(
+        endTs: endSec,
+        now: endDt.add(const Duration(minutes: 15)),
+      );
+      expect(mid.phase, ActivityStrainWaitPhase.waitingSettle);
+      expect(mid.remainingMin, 15);
+      expect(mid.progress, closeTo(0.5, 0.001));
+
+      final almost = activityStrainWaitStatus(
+        endTs: endSec,
+        now: endDt.add(const Duration(minutes: 29, seconds: 45)),
+      );
+      expect(almost.phase, ActivityStrainWaitPhase.waitingSettle);
+      expect(almost.remainingMin, 1);
+      expect(almost.progress, closeTo(0.95, 0.001));
+    });
+
+    test('klemmt Uhrzeit-Drift vor Trainingsende auf maximal 30 Min', () {
+      final skewed = activityStrainWaitStatus(
+        endTs: endSec,
+        now: endDt.subtract(const Duration(minutes: 5)),
+      );
+      expect(skewed.phase, ActivityStrainWaitPhase.waitingSettle);
+      expect(skewed.remainingMin, 30);
+      expect(skewed.progress, closeTo(0.06, 0.001));
+    });
+
+    test('wechselt nach 30 Min auf Sync-Warten und dann auf Berechnung', () {
+      final after30 = endDt.add(const Duration(minutes: 31));
+
+      final waitSync = activityStrainWaitStatus(
+        endTs: endSec,
+        now: after30,
+        dataThrough: endDt.add(const Duration(minutes: 20)),
+      );
+      expect(waitSync.phase, ActivityStrainWaitPhase.waitingSync);
+      expect(waitSync.remainingMin, 0);
+      expect(waitSync.progress, closeTo(0.95, 0.001));
+
+      final activeSync = activityStrainWaitStatus(
+        endTs: endSec,
+        now: after30,
+        dataThrough: endDt.add(const Duration(minutes: 20)),
+        syncing: true,
+      );
+      expect(activeSync.phase, ActivityStrainWaitPhase.waitingSync);
+      expect(activeSync.progress, isNull);
+
+      final calc = activityStrainWaitStatus(
+        endTs: endSec,
+        now: after30,
+        dataThrough: endDt.add(const Duration(minutes: 30)),
+        deriving: true,
+      );
+      expect(calc.phase, ActivityStrainWaitPhase.calculating);
+      expect(calc.progress, isNull);
+    });
+  });
+
   group('Rückkehr aus dem Hintergrund', () {
     test('A1: Nach fünf Minuten geht es zurück auf Heute', () {
       expect(shouldReturnToToday(leftAt: now.subtract(const Duration(minutes: 6)), now: now, workoutLive: false), isTrue);

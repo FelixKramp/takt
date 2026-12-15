@@ -50,6 +50,18 @@ Future<void> journalSeed(DatabaseExecutor db) async {
       step: 1.0,
       custom: true,
     ),
+    const JournalFieldSpec(key: 'caffeine_late', label: 'Koffein nach 14 Uhr', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'late_meal', label: 'Spät gegessen', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'alcohol', label: 'Alkohol getrunken', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'hydration', label: 'Genug getrunken', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'magnesium', label: 'Magnesium genommen', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'creatine', label: 'Kreatin genommen', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'screen_bed', label: 'Bildschirm vorm Schlaf', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'stretching', label: 'Gedehnt / Mobility', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'cold_shower', label: 'Kalt geduscht', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'stressful_day', label: 'Stressiger Tag', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'sore_muscles', label: 'Muskelkater', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
+    const JournalFieldSpec(key: 'sick_feeling', label: 'Angeschlagen / krank', kind: JournalFieldKind.dose, unit: '', max: 1.0, step: 1.0, custom: true),
   ];
 
   for (final f in seedFields) {

@@ -529,7 +529,7 @@ void main() {
 
 
   group('W14: Wochensäulen rechnen wie der Tages-Schalter', () {
-    test('derselbe Tag hat in der Woche denselben Spitzenwert wie im Tages-Schalter', () async {
+    test('W14: Derselbe Tag hat in der Woche denselben Spitzenwert', () async {
       final repo = _StepsFakeRepo();
       final now = DateTime(2026, 11, 11, 10, 30);
       final days = ['2026-11-11', '2026-11-10'];
@@ -546,6 +546,87 @@ void main() {
     });
   });
 
+  group('Sonntag-Morgen-Regression (Wachtag & manueller Schlaf)', () {
+    test('Ab 05:00 Uhr morgens ohne berechnete Nacht ist bereits heute aktiv', () {
+      final active = resolveActiveTaktDay(
+        now: DateTime(2026, 11, 15, 9, 30),
+        availableDays: ['2026-11-15', '2026-11-14'],
+        todayHasSleep: false,
+        nightInProgress: false,
+      );
+      expect(active, '2026-11-15');
+    });
+
+    test('Um 04:30 Uhr nachts vor fertiger Nacht bleibt noch der Vortag aktiv', () {
+      final active = resolveActiveTaktDay(
+        now: DateTime(2026, 11, 15, 4, 30),
+        availableDays: ['2026-11-14'],
+        todayHasSleep: false,
+        nightInProgress: false,
+      );
+      expect(active, '2026-11-14');
+    });
+
+    test('Manueller/bestätigter Schlaf heute wird trotz night_in_progress-Status sofort übernommen', () async {
+      final repo = _ManualTodaySleepFakeRepo();
+      final loaded = await loadTaktDay(
+        repo,
+        now: DateTime(2026, 11, 15, 9, 15),
+      );
+      expect(loaded.activeDayId, '2026-11-15');
+      expect(loaded.dayId, '2026-11-15');
+      expect(loaded.nightInProgress, isFalse);
+      expect(loaded.data.sleepMin.value, 450);
+      expect(loaded.data.readiness.value, 79);
+    });
+
+    test('Unbestätigte vorläufige Nacht behält Status provisional statt final', () async {
+      final repo = _ProvisionalTodaySleepFakeRepo();
+      final loaded = await loadTaktDay(
+        repo,
+        now: DateTime(2026, 11, 15, 9, 10),
+      );
+      expect(loaded.data.recoveryState, 'provisional');
+      expect(loaded.data.sleepMin.value, 450);
+      expect(loaded.data.readiness.value, 79);
+    });
+  });
+
+}
+
+class _ProvisionalTodaySleepFakeRepo extends _ManualTodaySleepFakeRepo {
+  @override
+  Future<Map<String, dynamic>> getToday() async => {
+        'status': {
+          'today_day': '2026-11-15',
+          'overnight_state': 'building',
+          'showing_prior_overnight': true,
+          'overnight_day': '2026-11-14',
+          'recovery_state': 'provisional',
+        },
+        'readiness': {'value': 55, 'confidence': 0.8},
+        'daily': {
+          'readiness_provisional': {'value': 79, 'confidence': 0.8},
+        },
+      };
+
+  @override
+  Future<Map<String, dynamic>> getDaySleepV2(String date) async {
+    if (date == '2026-11-15') {
+      final onset = DateTime(2026, 11, 14, 23, 30).millisecondsSinceEpoch ~/ 1000;
+      final wake = DateTime(2026, 11, 15, 7, 0).millisecondsSinceEpoch ~/ 1000;
+      return {
+        'date': '2026-11-15',
+        'duration_min': 450,
+        'need_min': 480,
+        'onset_ts': onset,
+        'wake_ts': wake,
+        'efficiency': 0.92,
+        'sleep_source': 'auto_fallback',
+      };
+    }
+    return {};
+  }
 }
 
 class _W7FakeRepo extends LocalRepository {
@@ -605,4 +686,62 @@ class _W22GrenztagFakeRepo extends LocalRepository {
     ];
   }
 
+}
+
+class _ManualTodaySleepFakeRepo extends LocalRepository {
+  @override
+  Future<List<String>> availableDays() async => ['2026-11-15', '2026-11-14'];
+
+  @override
+  Future<Map<String, dynamic>> getProfile() async => {'name': 'Felix'};
+
+  @override
+  Future<Map<String, dynamic>> getInsights() async => {};
+
+  @override
+  Future<Map<String, dynamic>> getToday() async => {
+        'status': {
+          'today_day': '2026-11-15',
+          'showing_prior_overnight': true,
+          'overnight_day': '2026-11-14',
+          'recovery_state': 'night_in_progress',
+        },
+        'readiness': {'value': 55, 'confidence': 0.8},
+        'daily': {},
+      };
+
+  @override
+  Future<Map<String, dynamic>> getDaySleepV2(String date) async {
+    if (date == '2026-11-15') {
+      final onset = DateTime(2026, 11, 14, 23, 30).millisecondsSinceEpoch ~/ 1000;
+      final wake = DateTime(2026, 11, 15, 7, 0).millisecondsSinceEpoch ~/ 1000;
+      return {
+        'date': '2026-11-15',
+        'duration_min': 450,
+        'need_min': 480,
+        'onset_ts': onset,
+        'wake_ts': wake,
+        'efficiency': 0.92,
+        'sleep_source': 'manual',
+      };
+    }
+    return {};
+  }
+
+  @override
+  Future<Map<String, dynamic>> getDayOverview(String date) async => {
+        'readiness': {'value': 79, 'confidence': 0.8},
+        'resting_hr': {'value': 52, 'confidence': 0.8},
+      };
+
+  @override
+  Future<Map<String, dynamic>> getDayStrain(String date) async => {'strain': 0.0, 'curve': []};
+
+  @override
+  Future<Map<String, dynamic>> getDayTimeline(String date) async => {};
+
+  @override
+  Future<Map<String, dynamic>> getChart(String metric,
+          {int? from, int? to, Set<String> signals = const {}}) async =>
+      {};
 }

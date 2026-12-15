@@ -723,13 +723,17 @@ Widget metricDayScreen(String key, String day) => switch (key) {
 class MetricDetail extends StatefulWidget {
   final String metricKey;
   final MetricData? data;
-  const MetricDetail(this.metricKey, {super.key, this.data});
+
+  /// Optionaler Start-Zeitraum (Index in `_windows`: 0 = Heute, 1 = 7 Tage, …).
+  final int? initialRange;
+
+  const MetricDetail(this.metricKey, {super.key, this.data, this.initialRange});
 
   @override
   State<MetricDetail> createState() => _MetricDetailState();
 }
 
-class _MetricDetailState extends State<MetricDetail> {
+class _MetricDetailState extends State<MetricDetail> with RevisionReload {
   // Today is its own window, not the left edge of the 7-day one. Asking "what
   // is it right now" and "what has it been lately" are different questions,
   // and a range list that starts at 7 days made the first one unanswerable.
@@ -843,6 +847,9 @@ class _MetricDetailState extends State<MetricDetail> {
   @override
   void initState() {
     super.initState();
+    // TAKT: HRV öffnet direkt auf dem 7-Tage-Verlauf (Index 1).
+    _range = widget.initialRange ??
+        (widget.metricKey == 'hrv' && TaktLook.peek(context) ? 1 : 0);
     if (widget.data != null) {
       _d = widget.data;
       _loading = false;
@@ -853,6 +860,11 @@ class _MetricDetailState extends State<MetricDetail> {
       _liveHrOwner = context.read<AppState>()..retainLiveHrView();
     }
     WidgetsBinding.instance.addPostFrameCallback((_) => _load());
+  }
+
+  @override
+  void reload() {
+    if (widget.data == null) _load();
   }
 
   @override
@@ -1392,10 +1404,15 @@ class _MetricDetailState extends State<MetricDetail> {
                   : (vals.every((v) => v.abs() >= 10) ? axisInt : axisFixed));
           // With a usual range the axis is scaled to the band, so a calm
           // month sits calmly inside it instead of filling the card.
-          final axis = band?.axis(vals,
-                  format: fmt, floor: spec.unit == '%' ? 0 : null) ??
-              AxisSpec.of(vals,
-                  ticks: 3, format: fmt, floor: spec.unit == '%' ? 0 : null);
+          // TAKT 26.11.: Für HRV verhindert `compactHrvAxis`, dass eine
+          // normale Spanne durch ±1 Bandbreite + 3-Tick-Sprung auf 0–200 ms
+          // aufbläht und Unterschiede unsichtbar macht.
+          final axis = widget.metricKey == 'hrv'
+              ? compactHrvAxis(vals, band: band, format: fmt)
+              : (band?.axis(vals,
+                      format: fmt, floor: spec.unit == '%' ? 0 : null) ??
+                  AxisSpec.of(vals,
+                      ticks: 3, format: fmt, floor: spec.unit == '%' ? 0 : null));
           // WHERE A RELEASE SITS ON THE LINE.
           //
           // A break's stamp is the first day computed the NEW way, so the
@@ -2374,4 +2391,41 @@ class MonoTable extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Kompakte Y-Achse für den HRV-Verlauf: umfasst Werte und Normalbereich mit
+/// knappem Puffer (15 %, min. 5 ms) und wählt die kleinste glatte Schrittweite
+/// mit 2–4 Intervallen, statt bei typischen 45–85 ms auf 0–200 ms zu springen.
+AxisSpec? compactHrvAxis(
+  Iterable<double> vals, {
+  UsualRange? band,
+  String Function(double) format = axisInt,
+}) {
+  final finite = [for (final x in vals) if (x.isFinite) x];
+  if (finite.isEmpty) return null;
+  var lo = finite.reduce((a, b) => a < b ? a : b);
+  var hi = finite.reduce((a, b) => a > b ? a : b);
+  if (band != null && band.lo.isFinite && band.hi.isFinite) {
+    if (band.lo < lo) lo = band.lo;
+    if (band.hi > hi) hi = band.hi;
+  }
+  final span = hi - lo;
+  final pad = span * 0.15 > 5.0 ? span * 0.15 : 5.0;
+  final targetLo = (lo - pad) < 0 ? 0.0 : (lo - pad);
+  final targetHi = hi + pad;
+
+  for (final s in const [5.0, 10.0, 20.0, 25.0, 50.0, 100.0]) {
+    final minTick = (targetLo / s).floorToDouble() * s;
+    var maxTick = (targetHi / s).ceilToDouble() * s;
+    var intervals = ((maxTick - minTick) / s).round();
+    if (intervals < 2) {
+      maxTick = minTick + 2 * s;
+      intervals = 2;
+    }
+    if (intervals <= 4) {
+      final ticks = intervals == 3 ? 4 : 3;
+      return AxisSpec(min: minTick, max: maxTick, ticks: ticks, format: format);
+    }
+  }
+  return AxisSpec.of([targetLo, targetHi], ticks: 3, format: format, floor: 0);
 }

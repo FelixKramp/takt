@@ -279,8 +279,12 @@ class DayStressCalculator {
         // Wachzeit, TAKT 15.11. auch im Workout (wie WHOOP): Der Verlauf zeigt
         // die Belastung des Körpers durchgehend. In Durchschnitt, Zonen und
         // Spitze zählen Workouts weiter nicht (G13, Schritt 4 unten).
-        final hrDelta = avgHr - rhr;
-        final hrStressFactor = ((hrDelta - 10.0) / 42.0).clamp(0.0, 1.0);
+        //
+        // TAKT 25.11.: Weiche Sättigung statt harter linearer Kappung bei +52 bpm
+        // (vorher schlug schon zügiges Gehen bei ~109 bpm hart an 3,0 an).
+        final excess = math.max(0.0, avgHr - (rhr + 10.0));
+        final scale = mhr != null ? math.max(30.0, (mhr - rhr) * 0.25) : 34.0;
+        final hrStressFactor = (1.0 - math.exp(-excess / scale)).clamp(0.0, 1.0);
 
         double stressFactor;
         if (binRmssd != null && rmssdBsl != null && rmssdBsl > 0) {

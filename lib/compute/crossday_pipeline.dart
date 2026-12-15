@@ -1341,6 +1341,30 @@ bool _isNextDay(String a, String b) {
         }
       }
     }
+    // TAKT: Unstaged nights (e.g. HR-only 0x2A37 mode on fw 50.43) carry no
+    // sleep-stage hypnogram, only [onset_sec, wake_sec). Phillips SRI only
+    // needs binary asleep/awake per clock minute, so fill the detected sleep
+    // window directly when no hypnogram was present rather than dropping the
+    // night as uncovered.
+    if (!cov.contains(true) && (hyp is! List || hyp.isEmpty)) {
+      final onset = (d['onset_sec'] as num?)?.toDouble();
+      final wake = (d['wake_sec'] as num?)?.toDouble();
+      if (onset != null &&
+          wake != null &&
+          onset.isFinite &&
+          wake.isFinite &&
+          wake > onset &&
+          (wake - onset) < epochsPerDay * 60) {
+        final startMin =
+            _nightClockMin(onset.round(), d).floor() % epochsPerDay;
+        final span = math.min(((wake - onset) / 60.0).ceil(), epochsPerDay);
+        for (var k = 0; k < span; k++) {
+          final m = (startMin + k) % epochsPerDay;
+          cov[m] = true;
+          asleep[m] = true;
+        }
+      }
+    }
     // TAKT (Gerätetest 14.11.): Außerhalb der aufgezeichneten Nacht war man
     // wach. Vorher blieben diese Minuten ungültig, verglichen wurde also nur
     // die Überschneidung zweier Nächte, in der man fast immer beide Male

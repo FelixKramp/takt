@@ -7,10 +7,12 @@ import 'package:flutter/material.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 
 import '../../l10n/decimal_text.dart' show displayFixed;
-import '../../ui2/grammar.dart' show Section, Surface;
+import '../../ui2/charts.dart' show AxisSpec;
+import '../../ui2/grammar.dart' show ChartFrame, Pressable, Section, Surface;
 import '../../ui2/profile/profile.dart' show openProfile;
 import '../../ui2/screens/home_screen.dart' show go, pad;
 import '../../ui2/theme.dart';
+import '../claude/claude_screen.dart' show TaktClaudeScreen;
 import '../detail/value_card.dart';
 import '../header.dart';
 import '../look.dart';
@@ -18,6 +20,7 @@ import '../pult_tokens.dart';
 import '../stripe/stripe.dart';
 import '../takt_text.dart';
 import 'body_age.dart';
+import 'body_age_order.dart';
 
 String formatSignedYears(double years, bool de, {bool short = false}) {
   final absVal = years.abs();
@@ -388,141 +391,183 @@ class _TaktBodyAgeDetailState extends State<TaktBodyAgeDetail> {
                 ),
               ),
             ],
-            if (s.ready && s.paceOfAging != null) ...[
-              const SizedBox(height: S.x3),
-              Surface(
-                key: const ValueKey('takt-body-age-pace-card'),
-                child: Row(
+            ValueListenableBuilder<List<BodyAgeSection>>(
+              valueListenable: BodyAgeOrder.current,
+              builder: (c, order, _) => ValueListenableBuilder<Set<BodyAgeSection>>(
+                valueListenable: BodyAgeOrder.hidden,
+                builder: (c, hidden, _) => Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Container(
-                      width: 36,
-                      height: 36,
-                      decoration: BoxDecoration(
-                        color: p.card2,
-                        borderRadius: R.rSm,
-                      ),
-                      child: Icon(
-                        LucideIcons.gauge,
-                        size: 20,
-                        color: paceStatusColor(s.paceOfAging!, p),
-                      ),
-                    ),
-                    const SizedBox(width: S.x3),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  de ? 'Alterungstempo' : 'Pace of aging',
-                                  style: F.body.copyWith(
-                                    color: p.ink,
-                                    fontWeight: FontWeight.w600,
+                    for (final id in normalizeBodyAgeOrder(order))
+                      if (!hidden.contains(id))
+                        ...switch (id) {
+                          BodyAgeSection.pace => [
+                              if (s.ready && s.paceOfAging != null) ...[
+                                const SizedBox(height: S.x3),
+                                Surface(
+                                  key: const ValueKey('takt-body-age-pace-card'),
+                                  child: Row(
+                                    children: [
+                                      Container(
+                                        width: 36,
+                                        height: 36,
+                                        decoration: BoxDecoration(
+                                          color: p.card2,
+                                          borderRadius: R.rSm,
+                                        ),
+                                        child: Icon(
+                                          LucideIcons.gauge,
+                                          size: 20,
+                                          color: paceStatusColor(s.paceOfAging!, p),
+                                        ),
+                                      ),
+                                      const SizedBox(width: S.x3),
+                                      Expanded(
+                                        child: Column(
+                                          crossAxisAlignment: CrossAxisAlignment.start,
+                                          children: [
+                                            Row(
+                                              children: [
+                                                Expanded(
+                                                  child: Text(
+                                                    de ? 'Alterungstempo' : 'Pace of aging',
+                                                    style: F.body.copyWith(
+                                                      color: p.ink,
+                                                      fontWeight: FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                ),
+                                                const SizedBox(width: S.x2),
+                                                Flexible(
+                                                  child: StripeDodge(
+                                                    line: true,
+                                                    align: 1,
+                                                    child: Text(
+                                                      formatPaceOfAging(s.paceOfAging!, de),
+                                                      key: const ValueKey(
+                                                          'takt-body-age-detail-pace'),
+                                                      style: Pult.digits(
+                                                        22,
+                                                        paceStatusColor(s.paceOfAging!, p),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                            const SizedBox(height: 2),
+                                            StripeDodge(
+                                              line: true,
+                                              child: Text(
+                                                paceDescription(s.paceOfAging!, de),
+                                                style: F.cap.copyWith(color: p.ink2),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 2),
+                                            StripeDodge(
+                                              line: true,
+                                              child: Text(
+                                                t.bodyAgePaceNote,
+                                                style: F.over.copyWith(color: p.ink3),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      ),
+                                    ],
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: S.x2),
-                              Flexible(
-                                child: StripeDodge(
-                                  line: true,
-                                  align: 1,
-                                  child: Text(
-                                    formatPaceOfAging(s.paceOfAging!, de),
-                                    key: const ValueKey('takt-body-age-detail-pace'),
-                                    style: Pult.digits(
-                                      22,
-                                      paceStatusColor(s.paceOfAging!, p),
+                              ],
+                            ],
+                          BodyAgeSection.recent => [
+                              if (s.ready &&
+                                  s.recentDiffYears != null &&
+                                  s.chronologicalAge != null) ...[
+                                const SizedBox(height: S.x4),
+                                Surface(
+                                  key: const ValueKey('takt-body-age-recent-total'),
+                                  child: StripeDodge(
+                                    line: true,
+                                    child: Text(
+                                      de
+                                          ? 'Letzte 7 Tage: Hältst du sie, läge dein Körperalter bei '
+                                              '${displayFixed(s.chronologicalAge! + s.recentDiffYears!, 1)} '
+                                              '(30 Tage: ${displayFixed(s.bodyAge!, 1)}).'
+                                          : 'Last 7 days: if you keep them up, your body age would be '
+                                              '${displayFixed(s.chronologicalAge! + s.recentDiffYears!, 1)} '
+                                              '(30 days: ${displayFixed(s.bodyAge!, 1)}).',
+                                      style: F.cap.copyWith(
+                                          color: p.ink, fontWeight: FontWeight.w600),
                                     ),
+                                  ),
+                                ),
+                              ],
+                            ],
+                          BodyAgeSection.history => [
+                              if (s.ready) ...[
+                                const SizedBox(height: S.x3),
+                                TaktBodyAgeHistoryCard(snapshot: s),
+                              ],
+                            ],
+                          BodyAgeSection.tips => [
+                              if (s.ready) ...[
+                                const SizedBox(height: S.x3),
+                                TaktBodyAgeTipsCard(snapshot: s),
+                              ],
+                            ],
+                          BodyAgeSection.factors => [
+                              const SizedBox(height: S.x5),
+                              Section(
+                                de ? 'Faktoren (letzte 30 Tage)' : 'Factors (last 30 days)',
+                                Surface(
+                                  pad: const EdgeInsets.symmetric(horizontal: S.x4),
+                                  child: Column(
+                                    children: [
+                                      for (var i = 0; i < s.factors.length; i++) ...[
+                                        if (i > 0) Divider(color: p.line, height: 1),
+                                        _FactorRow(
+                                          factor: s.factors[i],
+                                          de: de,
+                                          showYears: s.ready,
+                                          recent: s.recent[s.factors[i].key],
+                                        ),
+                                      ],
+                                    ],
                                   ),
                                 ),
                               ),
                             ],
-                          ),
-                          const SizedBox(height: 2),
-                          StripeDodge(
-                            line: true,
-                            child: Text(
-                              paceDescription(s.paceOfAging!, de),
-                              style: F.cap.copyWith(color: p.ink2),
-                            ),
-                          ),
-                          const SizedBox(height: 2),
-                          StripeDodge(
-                            line: true,
-                            child: Text(
-                              t.bodyAgePaceNote,
-                              style: F.over.copyWith(color: p.ink3),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
+                          BodyAgeSection.method => [
+                              const SizedBox(height: S.x4),
+                              Surface(
+                                key: const ValueKey('takt-body-age-method'),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    StripeDodge(
+                                      line: true,
+                                      child: Text(
+                                        t.bodyAgeOwnApprox,
+                                        key: const ValueKey('takt-body-age-own-approx'),
+                                        style: F.cap.copyWith(
+                                            color: p.ink2, fontWeight: FontWeight.w600),
+                                      ),
+                                    ),
+                                    const SizedBox(height: S.x2),
+                                    Text(
+                                      t.bodyAgeDisclaimer,
+                                      key: const ValueKey('takt-body-age-disclaimer'),
+                                      style: F.cap.copyWith(
+                                          color: p.ink2, fontWeight: FontWeight.w600),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                        },
+                    buildBodyAgeArrangeButton(c),
                   ],
                 ),
-              ),
-            ],
-            if (s.ready && s.recentDiffYears != null && s.chronologicalAge != null) ...[
-              const SizedBox(height: S.x4),
-              Surface(
-                key: const ValueKey('takt-body-age-recent-total'),
-                child: StripeDodge(
-                  line: true,
-                  child: Text(
-                    de
-                        ? 'Letzte 7 Tage: Hältst du sie, läge dein Körperalter bei '
-                            '${displayFixed(s.chronologicalAge! + s.recentDiffYears!, 1)} '
-                            '(30 Tage: ${displayFixed(s.bodyAge!, 1)}).'
-                        : 'Last 7 days: if you keep them up, your body age would be '
-                            '${displayFixed(s.chronologicalAge! + s.recentDiffYears!, 1)} '
-                            '(30 days: ${displayFixed(s.bodyAge!, 1)}).',
-                    style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ],
-            const SizedBox(height: S.x5),
-            Section(
-              de ? 'Faktoren (letzte 30 Tage)' : 'Factors (last 30 days)',
-              Surface(
-                pad: const EdgeInsets.symmetric(horizontal: S.x4),
-                child: Column(
-                  children: [
-                    for (var i = 0; i < s.factors.length; i++) ...[
-                      if (i > 0) Divider(color: p.line, height: 1),
-                      _FactorRow(
-                        factor: s.factors[i],
-                        de: de,
-                        showYears: s.ready,
-                        recent: s.recent[s.factors[i].key],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-            ),
-            const SizedBox(height: S.x4),
-            Surface(
-              key: const ValueKey('takt-body-age-method'),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  StripeDodge(
-                    line: true,
-                    child: Text(
-                      t.bodyAgeOwnApprox,
-                      key: const ValueKey('takt-body-age-own-approx'),
-                      style: F.cap.copyWith(color: p.ink2, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                  const SizedBox(height: S.x2),
-                  Text(
-                    t.bodyAgeDisclaimer,
-                    key: const ValueKey('takt-body-age-disclaimer'),
-                    style: F.cap.copyWith(color: p.ink2, fontWeight: FontWeight.w600),
-                  ),
-                ],
               ),
             ),
           ],
@@ -1167,6 +1212,506 @@ class TaktBodyAgeStrip extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// Wochenverlauf des Alterungstempos (Pace of Aging, z. B. 0,92× → 0,80×),
+/// damit die Entwicklung des Tempos direkt gegen 1,00× sichtbar wird.
+class TaktBodyAgeHistoryCard extends StatelessWidget {
+  const TaktBodyAgeHistoryCard({super.key, required this.snapshot});
+
+  final BodyAgeSnapshot snapshot;
+
+  static String _shortDate(String monday, bool de) {
+    final dt = DateTime.tryParse(monday);
+    if (dt == null) return monday;
+    return de ? '${dt.day}.${dt.month}.' : '${dt.month}/${dt.day}';
+  }
+
+  static String _signedPaceDelta(double delta) {
+    if (delta.abs() < 0.005) return '±${displayFixed(0.0, 2)}×';
+    final sign = delta < 0 ? '−' : '+';
+    return '$sign${displayFixed(delta.abs(), 2)}×';
+  }
+
+  /// Kompakte Y-Achse für Alterungstempo, die die 1,00×-Referenzlinie immer
+  /// einschließt, kleine Schritte (z. B. 0,80× vs. 0,92×) aber sauber spreizt.
+  static AxisSpec _paceAxis(List<double> paces) {
+    var lo = paces.reduce(math.min);
+    var hi = paces.reduce(math.max);
+    if (lo > 1.0) lo = 1.0;
+    if (hi < 1.0) hi = 1.0;
+    final span = math.max(0.08, hi - lo);
+    final pad = math.max(0.03, span * 0.18);
+    // Auf 0,05-Schritte runden, damit Ticks sauber lesbar sind.
+    final minVal = ((lo - pad) * 20).floor() / 20.0;
+    final maxVal = ((hi + pad) * 20).ceil() / 20.0;
+    return AxisSpec(
+      min: math.max(0.40, minVal),
+      max: math.max(minVal + 0.10, maxVal),
+      ticks: 3,
+      format: (v) => '${displayFixed(v, 2)}×',
+    );
+  }
+
+  @override
+  Widget build(BuildContext c) {
+    final p = P.of(c);
+    final de = Localizations.localeOf(c).languageCode == 'de';
+    final pts = snapshot.history;
+
+    if (pts.length < 2) {
+      return Surface(
+        key: const ValueKey('takt-body-age-history-empty'),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              de ? 'Alterungstempo-Verlauf' : 'Pace of aging trend',
+              style: F.cap.copyWith(color: p.ink2, fontWeight: FontWeight.w600),
+            ),
+            const SizedBox(height: S.x2),
+            StripeDodge(
+              line: true,
+              child: Text(
+                de
+                    ? 'Erste Woche festgehalten. Ab nächster Woche siehst du hier, wie sich dein Alterungstempo im Verlauf verändert.'
+                    : 'First week recorded. Starting next week you will see how your pace of aging changes over time.',
+                style: F.cap.copyWith(color: p.ink2, height: 1.4),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    final first = pts.first;
+    final prev = pts[pts.length - 2];
+    final last = pts.last;
+    final paces = <double>[
+      for (final e in pts) paceOfAgingForDiff(e.diffYears),
+    ];
+    final prevPace = paces[paces.length - 2];
+    final lastPace = paces.last;
+    final weekDelta = lastPace - prevPace;
+    final deltaColor = weekDelta < -0.005
+        ? p.on(C.green)
+        : (weekDelta > 0.005 ? Pult.orangeFor(p.dark) : p.ink2);
+    final lineColor = lastPace <= 1.0 ? p.on(C.green) : Pult.orangeFor(p.dark);
+    final axis = _paceAxis(paces);
+    final trendWord = weekDelta < -0.005
+        ? (de ? 'langsamer' : 'slower')
+        : (weekDelta > 0.005
+            ? (de ? 'schneller' : 'faster')
+            : (de ? 'unverändert' : 'unchanged'));
+
+    return Surface(
+      key: const ValueKey('takt-body-age-history-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: S.x2,
+            runSpacing: S.x1,
+            children: [
+              StripeDodge(
+                line: true,
+                child: Text(
+                  de
+                      ? 'Alterungstempo (${pts.length} Wochen)'
+                      : 'Pace of aging (${pts.length} weeks)',
+                  style: F.cap.copyWith(color: p.ink2, fontWeight: FontWeight.w600),
+                ),
+              ),
+              StripeDodge(
+                line: true,
+                align: 1,
+                child: Text(
+                  '${_signedPaceDelta(weekDelta)} $trendWord',
+                  key: const ValueKey('takt-body-age-history-delta'),
+                  style: F.cap.copyWith(color: deltaColor, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: S.x1),
+          StripeDodge(
+            line: true,
+            child: Text(
+              de
+                  ? 'Vorwoche (${_shortDate(prev.monday, true)}): ${formatPaceOfAging(prevPace, true)} → Jetzt: ${formatPaceOfAging(lastPace, true)}'
+                  : 'Last week (${_shortDate(prev.monday, false)}): ${formatPaceOfAging(prevPace, false)} → Now: ${formatPaceOfAging(lastPace, false)}',
+              key: const ValueKey('takt-body-age-history-compare'),
+              style: F.over.copyWith(color: p.ink3),
+            ),
+          ),
+          const SizedBox(height: S.x3),
+          KeyedSubtree(
+            key: const ValueKey('takt-body-age-history-chart'),
+            child: ChartFrame(
+              title: de ? 'Alterungstempo' : 'Pace of aging',
+              unit: de ? '1,00× = normal' : '1.00× = normal',
+              height: 132,
+              yAxis: axis,
+              xLabels: [_shortDate(first.monday, de), _shortDate(last.monday, de)],
+              series: [for (final v in paces) v],
+              child: CustomPaint(
+                size: Size.infinite,
+                painter: _PaceHistoryPainter(
+                  paces: paces,
+                  axis: axis,
+                  lineColor: lineColor,
+                  goodColor: p.on(C.green),
+                  warnColor: Pult.orangeFor(p.dark),
+                  refColor: p.ink3,
+                  dotInk: p.card,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _PaceHistoryPainter extends CustomPainter {
+  const _PaceHistoryPainter({
+    required this.paces,
+    required this.axis,
+    required this.lineColor,
+    required this.goodColor,
+    required this.warnColor,
+    required this.refColor,
+    required this.dotInk,
+  });
+
+  final List<double> paces;
+  final AxisSpec axis;
+  final Color lineColor;
+  final Color goodColor;
+  final Color warnColor;
+  final Color refColor;
+  final Color dotInk;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (paces.isEmpty || size.width <= 0 || size.height <= 0) return;
+
+    double yOf(double v) => size.height * (1.0 - axis.t(v));
+    double xOf(int i) =>
+        paces.length == 1 ? size.width * 0.5 : (i / (paces.length - 1)) * size.width;
+
+    // 1,00×-Referenzlinie (gestrichelt)
+    final yRef = yOf(1.0);
+    final refPaint = Paint()
+      ..color = refColor.withValues(alpha: 0.45)
+      ..strokeWidth = 1.0;
+    const dash = 5.0;
+    const gap = 4.0;
+    var dx = 0.0;
+    while (dx < size.width) {
+      canvas.drawLine(
+        Offset(dx, yRef),
+        Offset(math.min(dx + dash, size.width), yRef),
+        refPaint,
+      );
+      dx += dash + gap;
+    }
+
+    // Sanfte Füllung zwischen Kurve und 1,00×-Referenzlinie
+    if (paces.length >= 2) {
+      final area = Path()..moveTo(xOf(0), yRef);
+      for (var i = 0; i < paces.length; i++) {
+        area.lineTo(xOf(i), yOf(paces[i]));
+      }
+      area
+        ..lineTo(xOf(paces.length - 1), yRef)
+        ..close();
+      canvas.drawPath(
+        area,
+        Paint()..color = lineColor.withValues(alpha: 0.10),
+      );
+    }
+
+    // Kurve
+    final path = Path();
+    for (var i = 0; i < paces.length; i++) {
+      final pt = Offset(xOf(i), yOf(paces[i]));
+      if (i == 0) {
+        path.moveTo(pt.dx, pt.dy);
+      } else {
+        path.lineTo(pt.dx, pt.dy);
+      }
+    }
+    canvas.drawPath(
+      path,
+      Paint()
+        ..color = lineColor
+        ..strokeWidth = 2.4
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    // Punkte je Woche (grün <= 1,00×, orange > 1,00×)
+    for (var i = 0; i < paces.length; i++) {
+      final pt = Offset(xOf(i), yOf(paces[i]));
+      final isLast = i == paces.length - 1;
+      final dotColor = paces[i] <= 1.0 ? goodColor : warnColor;
+      final r = isLast ? 4.8 : 3.4;
+      canvas.drawCircle(pt, r + 1.5, Paint()..color = dotInk);
+      canvas.drawCircle(pt, r, Paint()..color = dotColor);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_PaceHistoryPainter old) =>
+      old.paces != paces ||
+      old.axis != axis ||
+      old.lineColor != lineColor ||
+      old.goodColor != goodColor ||
+      old.warnColor != warnColor ||
+      old.refColor != refColor ||
+      old.dotInk != dotInk;
+}
+
+/// Ein konkreter Alltags-Tipp für einen Körperalter-Faktor.
+class BodyAgeTip {
+  const BodyAgeTip({
+    required this.key,
+    required this.title,
+    required this.badge,
+    required this.summary,
+    required this.advice,
+    required this.slippedThisWeek,
+  });
+
+  final String key;
+  final String title;
+  final String badge;
+  final String summary;
+  final String advice;
+  final bool slippedThisWeek;
+}
+
+String _everydayAdvice(String key, bool de) => switch (key) {
+      'resting_hr' => de
+          ? 'Spätes Essen und Koffein nach 14 Uhr meiden, 2–3×/Woche lockeres Zone-2-Ausdauertraining (30–45 Min) und nach harten Tagen genug Erholung einplanen.'
+          : 'Avoid late meals and caffeine after 2 pm, add 2–3 easy Zone-2 cardio sessions (30–45 min) per week, and recover well after hard days.',
+      'steps' => de
+          ? 'Nach dem Mittag- oder Abendessen 10 Min gehen (~1.000 Schritte), Telefonate im Laufen erledigen, eine Station früher aussteigen oder Treppe statt Aufzug nehmen.'
+          : 'Walk 10 min after lunch or dinner (~1,000 steps), take calls while walking, get off one stop early, or pick stairs over elevators.',
+      'sleep_duration' => de
+          ? 'Bettzeit 20–30 Min vorziehen, Handy 30 Min vorher weglegen und abends kühl und dunkel schlafen.'
+          : 'Move bedtime 20–30 min earlier, put screens away 30 min before bed, and keep the room cool and dark.',
+      'sleep_regularity' => de
+          ? 'Aufstehzeit auch am Wochenende innerhalb von ±45 Min halten und morgens direkt 10 Min Tageslicht holen.'
+          : 'Keep wake time within ±45 min on weekends too and get 10 min of outdoor daylight soon after waking.',
+      'moderate_activity' => de
+          ? 'Zügiges Gehen, lockeres Radfahren oder leichtes Joggen in Zone 2 — schon ~25 Min pro Tag decken das Wochenziel.'
+          : 'Brisk walking, easy cycling or light jogging in Zone 2 — around 25 min a day covers the weekly target.',
+      'intensive_activity' => de
+          ? '1–2× pro Woche 15–25 Min zügige Belastung oder Intervalle einbauen (z. B. flotte Läufe oder Spielsport).'
+          : 'Add 1–2 sessions of 15–25 min vigorous work or intervals per week (e.g. tempo runs or team sports).',
+      'strength' => de
+          ? '2× pro Woche 20–30 Min Grundübungen (Liegestütze, Kniebeugen, Rudern/Klimmzüge oder Studio).'
+          : 'Twice a week, 20–30 min of compound strength work (push-ups, squats, rows/pull-ups or gym).',
+      _ => de
+          ? 'Konstanz über die nächsten Wochen zahlt direkt auf diesen Faktor ein.'
+          : 'Consistency over the coming weeks feeds directly into this factor.',
+    };
+
+String _tipHeading(String key, String fallback, bool de) => switch (key) {
+      'resting_hr' => de ? 'Ruhepuls senken' : 'Lower resting HR',
+      'steps' => de ? 'Mehr Schritte im Alltag' : 'More daily steps',
+      'sleep_duration' => de ? 'Schlafdauer stabilisieren' : 'Stabilize sleep duration',
+      'sleep_regularity' => de ? 'Festere Schlafzeiten' : 'Steadier sleep schedule',
+      'moderate_activity' => de ? 'Mehr Zone-2-Bewegung' : 'More Zone-2 movement',
+      'intensive_activity' => de ? 'Intensive Reize setzen' : 'Add vigorous sessions',
+      'strength' => de ? 'Krafttraining einbauen' : 'Add strength training',
+      _ => fallback,
+    };
+
+/// Wählt bis zu 3 konkrete Empfehlungen: Faktoren, die in den letzten 7 Tagen
+/// gegenüber dem 30-Tage-Schnitt abgefallen sind, stehen zuerst; danach die
+/// größten verbleibenden Hebel.
+List<BodyAgeTip> bodyAgeTips(BodyAgeSnapshot s, {required bool de}) {
+  final scored = <({BodyAgeFactor f, BodyAgeFactor? rec, bool slipped, double score})>[];
+  for (final f in s.factors) {
+    if (f.absent) continue;
+    final rec = s.recent[f.key];
+    final weekDrop = rec == null ? 0.0 : (rec.yearsShift - f.yearsShift);
+    final slipped = weekDrop > 0.12;
+    if (!slipped && f.potentialYears < 0.1) continue;
+    scored.add((
+      f: f,
+      rec: rec,
+      slipped: slipped,
+      score: (slipped ? 10.0 + weekDrop : 0.0) + f.potentialYears,
+    ));
+  }
+  scored.sort((a, b) => b.score.compareTo(a.score));
+
+  return [
+    for (final item in scored.take(3))
+      BodyAgeTip(
+        key: item.f.key,
+        title: _tipHeading(item.f.key, item.f.label(de), de),
+        badge: item.slipped
+            ? (de ? 'Diese Woche schwächer' : 'Weaker this week')
+            : (de
+                ? 'Hebel −${displayFixed(item.f.potentialYears, 1)} J.'
+                : 'Lever −${displayFixed(item.f.potentialYears, 1)} y'),
+        summary: item.slipped && item.rec != null
+            ? (de
+                ? '7 Tage: ${item.rec!.formattedValue(true)} · 30 Tage: ${item.f.formattedValue(true)}'
+                : '7d: ${item.rec!.formattedValue(false)} · 30d: ${item.f.formattedValue(false)}')
+            : (de
+                ? '30 Tage: ${item.f.formattedValue(true)} · Ziel: ${item.f.target(true)}'
+                : '30d: ${item.f.formattedValue(false)} · Target: ${item.f.target(false)}'),
+        advice: _everydayAdvice(item.f.key, de),
+        slippedThisWeek: item.slipped,
+      ),
+  ];
+}
+
+/// Empfehlungen-Karte im Körperalter-Detail mit konkreten Alltagstipps und
+/// direktem Sprung zu „Mit Claude auswerten“ (mit 7T/30T-Vergleich).
+class TaktBodyAgeTipsCard extends StatelessWidget {
+  const TaktBodyAgeTipsCard({super.key, required this.snapshot});
+
+  final BodyAgeSnapshot snapshot;
+
+  @override
+  Widget build(BuildContext c) {
+    final p = P.of(c);
+    final de = Localizations.localeOf(c).languageCode == 'de';
+    final tips = bodyAgeTips(snapshot, de: de);
+
+    return Surface(
+      key: const ValueKey('takt-body-age-tips-card'),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Icon(LucideIcons.lightbulb, size: 16, color: Pult.orangeFor(p.dark)),
+              const SizedBox(width: S.x2),
+              Expanded(
+                child: Text(
+                  de ? 'Empfehlungen' : 'Recommendations',
+                  style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w700),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: S.x2),
+          if (tips.isEmpty)
+            Text(
+              de
+                  ? 'Alle Faktoren liegen im Zielbereich und sind stabil — Konstanz halten.'
+                  : 'All factors are on target and steady — keep your consistency.',
+              style: F.cap.copyWith(color: p.ink2, height: 1.4),
+            )
+          else
+            for (var i = 0; i < tips.length; i++) ...[
+              if (i > 0) ...[
+                const SizedBox(height: S.x2),
+                Divider(height: 1, color: p.line),
+                const SizedBox(height: S.x2),
+              ],
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: S.x2,
+                runSpacing: S.x1,
+                children: [
+                  StripeDodge(
+                    line: true,
+                    child: Text(
+                      tips[i].title,
+                      style: F.body.copyWith(color: p.ink, fontWeight: FontWeight.w600),
+                    ),
+                  ),
+                  Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: tips[i].slippedThisWeek
+                          ? p.wash(C.orange, strength: 0.8)
+                          : p.bg,
+                      borderRadius: R.rPill,
+                      border: Border.all(
+                        color: tips[i].slippedThisWeek
+                            ? Pult.orange.withValues(alpha: 0.45)
+                            : p.line,
+                      ),
+                    ),
+                    child: StripeDodge(
+                      line: true,
+                      child: Text(
+                        tips[i].badge,
+                        style: F.over.copyWith(
+                          color: tips[i].slippedThisWeek
+                              ? Pult.orangeFor(p.dark)
+                              : p.on(C.green),
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 2),
+              StripeDodge(
+                line: true,
+                child: Text(
+                  tips[i].summary,
+                  style: F.over.copyWith(color: p.ink3),
+                ),
+              ),
+              const SizedBox(height: 4),
+              StripeDodge(
+                line: true,
+                child: Text(
+                  tips[i].advice,
+                  style: F.cap.copyWith(color: p.ink2, height: 1.4),
+                ),
+              ),
+            ],
+          const SizedBox(height: S.x3),
+          Divider(height: 1, color: p.line),
+          const SizedBox(height: S.x2),
+          Pressable(
+            key: const ValueKey('takt-body-age-ask-claude'),
+            onTap: () => go(c, const TaktClaudeScreen(initialPreset: 3)),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: S.x1),
+              child: Row(
+                children: [
+                  Icon(LucideIcons.sparkles, size: 15, color: Pult.orangeFor(p.dark)),
+                  const SizedBox(width: S.x2),
+                  Expanded(
+                    child: Text(
+                      de
+                          ? 'Mit Claude vertiefen & Tipps holen'
+                          : 'Discuss & get tips with Claude',
+                      style: F.cap.copyWith(
+                        color: Pult.orangeFor(p.dark),
+                        fontWeight: FontWeight.w700,
+                      ),
+                    ),
+                  ),
+                  Icon(LucideIcons.chevronRight, size: 16, color: Pult.orangeFor(p.dark)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }

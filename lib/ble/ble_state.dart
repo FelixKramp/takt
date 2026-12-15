@@ -271,6 +271,12 @@ class BandStatus {
 bool isLinkAuthRefusal(int? code) =>
     code == 5 || code == 8 || code == 15 || code == 137;
 
+/// True for WHOOP 5.0 / MG firmware 50.43.x, which keeps answering commands
+/// but withholds historical and live data until a WHOOP-signed membership
+/// token is on the band (OpenStrap/edge#673).
+bool isDataLockedFirmware(String? firmware) =>
+    firmware != null && firmware.startsWith('50.43.');
+
 /// Fold the phone-level blocker and the band's own diagnostic flags into one
 /// state. Pure; [connection] is `DeviceState.connection`.
 ///
@@ -2115,6 +2121,10 @@ class LiveStreamOwners {
   /// steps. A future opt-in requests IMU through this same owner.
   final bool passiveStrapSteps;
 
+  /// TAKT (Feature 17): Live strength rep counter is active during a running
+  /// strength workout (IMU 100 Hz, foreground & background while workout runs).
+  final bool strengthRepTracking;
+
   /// The app is in the foreground. Read ONLY for gen4, where a foreground
   /// connection keeps today's behaviour: HR plus the R10/R11 + IMU + optical
   /// bundle, so gen4 users keep passive strap steps and live HR exactly as
@@ -2129,6 +2139,7 @@ class LiveStreamOwners {
     this.breathing = false,
     this.movementSampling = false,
     this.passiveStrapSteps = false,
+    this.strengthRepTracking = false,
     this.foreground = false,
   });
 
@@ -2139,13 +2150,14 @@ class LiveStreamOwners {
       'hrView: $visibleLiveHrView, workout: $activeWorkout, '
       'fgGait: $foregroundGaitWorkout, breathing: $breathing, '
       'movement: $movementSampling, '
-      'passiveSteps: $passiveStrapSteps, foreground: $foreground)';
+      'passiveSteps: $passiveStrapSteps, strengthRep: $strengthRepTracking, '
+      'foreground: $foreground)';
 }
 
 /// The streams the current owners call for.
 ///
 ///   wantHr  = visibleLiveHrView || activeWorkout || breathing
-///   wantImu = foregroundGaitWorkout || movementSampling || passiveStrapSteps
+///   wantImu = foregroundGaitWorkout || movementSampling || passiveStrapSteps || strengthRepTracking
 ///
 /// plus, on gen4 only, `foreground` as an owner of both (see
 /// [LiveStreamOwners.foreground]). History sync is never an owner — it reads
@@ -2167,6 +2179,7 @@ LiveStreamIntent desiredLiveStreams(
   final imu = (o.foregroundGaitWorkout ||
           o.movementSampling ||
           o.passiveStrapSteps ||
+          o.strengthRepTracking ||
           legacy) &&
       !standardHrFallback;
   return LiveStreamIntent(hr: hr, imu: imu);
@@ -2354,8 +2367,10 @@ Future<T> withSecondaryLinkSlot<T>(
 }
 
 /// Firmware version from a revision-3 gen5 HELLO body (hex): bytes 96..99 are
-/// major, minor, patch, build. Null when the body is too short. Diagnostics
-/// only — the revision-1 map stays the only one anything is published from.
+/// major, minor, patch, build. Null when the body is too short. Used for
+/// diagnostics and [DeviceState.firmware] (so 50.43 data-lock detection still
+/// works on rev-3 HELLO); serial, battery, charge and wrist state remain
+/// revision-1 only.
 String? gen5HelloRev3Firmware(String bodyHex) {
   if (bodyHex.length < 200) return null;
   int b(int i) => int.parse(bodyHex.substring(i * 2, i * 2 + 2), radix: 16);

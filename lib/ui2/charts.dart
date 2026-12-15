@@ -39,7 +39,7 @@
 //    survives. Naive stride decimation would drop them.
 
 import '../takt/pult_tokens.dart';
-import 'grammar.dart' show taktDodge;
+import 'grammar.dart' show Pressable, taktDodge;
 import '../l10n/app_localizations.dart';
 import '../l10n/decimal_text.dart';
 import '../state/locale_controller.dart';
@@ -959,8 +959,28 @@ class ZoneRows extends StatelessWidget {
   /// two-line rows would make every session in the list twice as tall.
   final bool compact;
 
+  /// TAKT: Optional aktive Zone (0…4) für Hervorhebung in der Pulskurve.
+  final int? selectedZone;
+  final ValueChanged<int>? onSelectZone;
+
+  /// Optional: Pulskurve pro Minute für die Zeitachsen-Balken im WHOOP-Stil,
+  /// wenn eine Zone ausgewählt ist.
+  final List<double?>? hrSeries;
+
+  /// Optional: Normalbereich (25.–75. Perzentil als Anteil 0…1 der
+  /// Trainingsdauer) je Zone, als gestrichelter Rahmen im Balken (WHOOP-Stil).
+  final List<({double lo, double hi})>? normalRanges;
+
   const ZoneRows(this.minutes,
-      {super.key, this.lowerBpm, this.title, this.footnote, this.compact = false});
+      {super.key,
+      this.lowerBpm,
+      this.title,
+      this.footnote,
+      this.compact = false,
+      this.selectedZone,
+      this.onSelectZone,
+      this.hrSeries,
+      this.normalRanges});
 
   static const pigment = [C.blueSoft, C.blue, C.green, C.orange, C.red];
 
@@ -984,67 +1004,202 @@ class ZoneRows extends StatelessWidget {
     final l = AppLocalizations.of(c);
     final ink = cols(p);
     final top = minutes.fold<double>(0, (a, v) => v.isFinite && v > a ? v : a);
+    final totalMin = minutes.fold<double>(0, (a, v) => v.isFinite && v > 0 ? a + v : a);
+    final interactive = !compact && onSelectZone != null;
+    final indices = interactive
+        ? [for (var i = min(4, minutes.length - 1); i >= 0; i--) i]
+        : [for (var i = 0; i < 5 && i < minutes.length; i++) i];
+    final hasNormal = normalRanges != null && normalRanges!.length == 5;
+    final de = Localizations.localeOf(c).languageCode == 'de';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (title != null) ...[
-          Semantics(
-            header: true,
-            child: Text(title!,
-                style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w600)),
+        if (title != null || (interactive && hasNormal)) ...[
+          Row(
+            children: [
+              if (title != null)
+                Expanded(
+                  child: Semantics(
+                    header: true,
+                    child: Text(title!,
+                        style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w600)),
+                  ),
+                ),
+              if (interactive && hasNormal)
+                Row(
+                  key: const ValueKey('takt-zone-normal-legend'),
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    CustomPaint(
+                      size: const Size(14, 10),
+                      painter: _DashedBoxPainter(color: p.ink3),
+                    ),
+                    const SizedBox(width: 5),
+                    Text(
+                      de ? 'Normalbereich' : 'Typical range',
+                      style: F.over.copyWith(color: p.ink3),
+                    ),
+                  ],
+                ),
+            ],
           ),
           const SizedBox(height: S.x3),
         ],
-        for (var i = 0; i < 5 && i < minutes.length; i++)
+        for (var pos = 0; pos < indices.length; pos++)
           Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : (compact ? S.x1 : S.x3)),
-            child: MergeSemantics(
-              child: compact ? Row(children: [
-                taktDodge(c, Text(l?.activityLiveZoneLabel(i + 1) ?? 'Zone ${i + 1}',
-                    style: F.cap.copyWith(color: p.ink2))),
-                const SizedBox(width: S.x2),
-                Expanded(child: _bar(p, ink[i], top, minutes[i])),
-                const SizedBox(width: S.x2),
-                Text(
-                  l?.zoneRowsMinutes(_round(minutes[i])) ??
-                      '${_round(minutes[i])} min',
-                  style: F.cap.copyWith(color: p.ink),
-                ),
-              ]) : Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: taktDodge(c, Text.rich(
-                          TextSpan(children: [
-                            TextSpan(
-                                text: l?.activityLiveZoneLabel(i + 1) ??
-                                    'Zone ${i + 1}',
-                                style: F.cap.copyWith(
-                                    color: p.ink, fontWeight: FontWeight.w600)),
-                            if (range(lowerBpm, i, l) case final r?)
-                              TextSpan(
-                                  text: '  $r',
-                                  style: F.cap.copyWith(color: p.ink3)),
-                          ]),
-                        ), line: true),
+            padding: EdgeInsets.only(top: pos == 0 ? 0 : (compact ? S.x1 : S.x2)),
+            child: () {
+              final i = indices[pos];
+              final isSelected = selectedZone == i;
+              final dimmed = (selectedZone != null && !isSelected) ||
+                  (interactive && selectedZone == null && _round(minutes[i]) == 0);
+              final pct = totalMin > 0 && minutes[i].isFinite
+                  ? (minutes[i] / totalMin * 100).round()
+                  : null;
+              final showTimeline = isSelected &&
+                  hrSeries != null &&
+                  hrSeries!.length >= 2 &&
+                  lowerBpm != null &&
+                  lowerBpm!.length == 5;
+              Widget barWidget;
+              if (showTimeline) {
+                final lo = lowerBpm![i].toDouble();
+                final hi = i < 4 ? lowerBpm![i + 1].toDouble() : null;
+                barWidget = ExcludeSemantics(
+                  child: ClipRRect(
+                    borderRadius: R.rSm,
+                    child: SizedBox(
+                      height: 10,
+                      child: CustomPaint(
+                        size: const Size(double.infinity, 10),
+                        painter: _ZoneTimelineBar(
+                          hr: hrSeries!,
+                          lo: lo,
+                          hi: hi,
+                          color: ink[i],
+                          track: p.track,
+                        ),
                       ),
-                      const SizedBox(width: S.x2),
-                      taktDodge(c, Text(
-                        l?.zoneRowsMinutes(_round(minutes[i])) ??
-                            '${_round(minutes[i])} min',
-                        style: F.cap.copyWith(
-                            color: p.ink, fontWeight: FontWeight.w600),
-                      ), align: 1),
-                    ],
+                    ),
                   ),
-                  const SizedBox(height: S.x1),
-                  _bar(p, ink[i], top, minutes[i]),
-                ],
-              ),
-            ),
+                );
+              } else if (interactive && hasNormal && totalMin > 0) {
+                final frac = minutes[i].isFinite ? (minutes[i] / totalMin).clamp(0.0, 1.0) : 0.0;
+                final nr = normalRanges![i];
+                barWidget = ExcludeSemantics(
+                  child: ClipRRect(
+                    borderRadius: R.rSm,
+                    child: SizedBox(
+                      height: 10,
+                      child: CustomPaint(
+                        size: const Size(double.infinity, 10),
+                        painter: _ZoneNormalBar(
+                          frac: frac,
+                          normalLo: nr.lo,
+                          normalHi: nr.hi,
+                          color: ink[i],
+                          track: p.track,
+                          bracketColor: p.ink2,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              } else {
+                barWidget = _bar(p, ink[i], top, minutes[i]);
+              }
+              Widget row = MergeSemantics(
+                child: compact
+                    ? Row(children: [
+                        taktDodge(
+                            c,
+                            Text(l?.activityLiveZoneLabel(i + 1) ?? 'Zone ${i + 1}',
+                                style: F.cap.copyWith(color: p.ink2))),
+                        const SizedBox(width: S.x2),
+                        Expanded(child: _bar(p, ink[i], top, minutes[i])),
+                        const SizedBox(width: S.x2),
+                        Text(
+                          l?.zoneRowsMinutes(_round(minutes[i])) ??
+                              '${_round(minutes[i])} min',
+                          style: F.cap.copyWith(color: p.ink),
+                        ),
+                      ])
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: taktDodge(
+                                    c,
+                                    Text.rich(
+                                      TextSpan(children: [
+                                        TextSpan(
+                                            text: l?.activityLiveZoneLabel(i + 1) ??
+                                                'Zone ${i + 1}',
+                                            style: F.cap.copyWith(
+                                                color: p.ink,
+                                                fontWeight: FontWeight.w600)),
+                                        if (range(lowerBpm, i, l) case final r?)
+                                          TextSpan(
+                                              text: '  $r',
+                                              style: F.cap.copyWith(color: p.ink3)),
+                                        if (interactive && pct != null)
+                                          TextSpan(
+                                              text: '  $pct %',
+                                              style: F.cap.copyWith(
+                                                  color: p.ink2,
+                                                  fontWeight: FontWeight.w600)),
+                                      ]),
+                                    ),
+                                    line: true),
+                              ),
+                              const SizedBox(width: S.x2),
+                              taktDodge(
+                                  c,
+                                  Text(
+                                    l?.zoneRowsMinutes(_round(minutes[i])) ??
+                                        '${_round(minutes[i])} min',
+                                    style: F.cap.copyWith(
+                                        color: p.ink, fontWeight: FontWeight.w600),
+                                  ),
+                                  align: 1),
+                            ],
+                          ),
+                          const SizedBox(height: S.x1),
+                          barWidget,
+                        ],
+                      ),
+              );
+              if (interactive) {
+                row = AnimatedOpacity(
+                  duration: motion(c, Motion.fast),
+                  opacity: dimmed ? 0.38 : 1.0,
+                  child: Pressable(
+                    key: ValueKey('takt-zone-row-$i'),
+                    onTap: () => onSelectZone!(i),
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: S.x3, vertical: S.x2),
+                      decoration: BoxDecoration(
+                        color: isSelected
+                            ? ink[i].withValues(alpha: .12)
+                            : p.card2,
+                        borderRadius: R.rSm,
+                        border: Border.all(
+                          color: isSelected
+                              ? ink[i].withValues(alpha: .55)
+                              : p.line,
+                        ),
+                      ),
+                      child: row,
+                    ),
+                  ),
+                );
+              }
+              return row;
+            }(),
           ),
         if (footnote != null) ...[
           const SizedBox(height: S.x3),
@@ -1070,6 +1225,138 @@ class ZoneRows extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// WHOOP-Stil Zeitachsen-Balken für eine ausgewählte Zone: zeigt entlang der
+/// Trainingsdauer (0…100 %) exakt die Abschnitte an, in denen der Puls in
+/// dieser Zone lag.
+class _ZoneTimelineBar extends CustomPainter {
+  const _ZoneTimelineBar({
+    required this.hr,
+    required this.lo,
+    required this.hi,
+    required this.color,
+    required this.track,
+  });
+
+  final List<double?> hr;
+  final double lo;
+  final double? hi;
+  final Color color, track;
+
+  bool _in(double? v) => v != null && v.isFinite && v >= lo && (hi == null || v < hi!);
+
+  @override
+  void paint(Canvas cv, Size s) {
+    if (s.width <= 0 || s.height <= 0) return;
+    cv.drawRect(Offset.zero & s, Paint()..color = track);
+    final n = hr.length;
+    if (n < 2) return;
+    final step = s.width / (n - 1);
+    final fill = Paint()..color = color;
+    var i = 0;
+    while (i < n) {
+      if (!_in(hr[i])) {
+        i++;
+        continue;
+      }
+      var j = i;
+      while (j + 1 < n && _in(hr[j + 1])) {
+        j++;
+      }
+      final left = (i * step - step * 0.5).clamp(0.0, s.width);
+      final right = (j * step + step * 0.5).clamp(0.0, s.width);
+      if (right > left) {
+        cv.drawRect(Rect.fromLTRB(left, 0, max(right, left + 2.0), s.height), fill);
+      }
+      i = j + 1;
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ZoneTimelineBar o) =>
+      o.hr != hr || o.lo != lo || o.hi != hi || o.color != color || o.track != track;
+}
+
+class _ZoneNormalBar extends CustomPainter {
+  const _ZoneNormalBar({
+    required this.frac,
+    required this.normalLo,
+    required this.normalHi,
+    required this.color,
+    required this.track,
+    required this.bracketColor,
+  });
+
+  final double frac, normalLo, normalHi;
+  final Color color, track, bracketColor;
+
+  @override
+  void paint(Canvas cv, Size s) {
+    if (s.width <= 0 || s.height <= 0) return;
+    cv.drawRect(Offset.zero & s, Paint()..color = track);
+    final fw = (frac.clamp(0.0, 1.0)) * s.width;
+    if (fw > 0) {
+      cv.drawRRect(
+        RRect.fromRectAndRadius(Rect.fromLTWH(0, 0, fw, s.height), const Radius.circular(3)),
+        Paint()..color = color,
+      );
+    }
+    final loX = (normalLo.clamp(0.0, 1.0)) * s.width;
+    final hiX = (normalHi.clamp(0.0, 1.0)) * s.width;
+    if (hiX - loX >= 2.0) {
+      cv.drawRect(
+        Rect.fromLTRB(loX, 0, hiX, s.height),
+        Paint()..color = bracketColor.withValues(alpha: .14),
+      );
+      final p = Paint()
+        ..color = bracketColor.withValues(alpha: .72)
+        ..strokeWidth = 1.2
+        ..style = PaintingStyle.stroke;
+      // Gestrichelte Begrenzungen links/rechts wie bei WHOOP.
+      cv.drawLine(Offset(loX, 0), Offset(loX, s.height), p);
+      cv.drawLine(Offset(hiX, 0), Offset(hiX, s.height), p);
+      const dash = 3.0;
+      const gap = 2.5;
+      for (var x = loX; x < hiX; x += dash + gap) {
+        final x2 = min(x + dash, hiX);
+        cv.drawLine(Offset(x, 0.6), Offset(x2, 0.6), p);
+        cv.drawLine(Offset(x, s.height - 0.6), Offset(x2, s.height - 0.6), p);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ZoneNormalBar o) =>
+      o.frac != frac ||
+      o.normalLo != normalLo ||
+      o.normalHi != normalHi ||
+      o.color != color ||
+      o.track != track ||
+      o.bracketColor != bracketColor;
+}
+
+class _DashedBoxPainter extends CustomPainter {
+  const _DashedBoxPainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas cv, Size s) {
+    cv.drawRect(Offset.zero & s, Paint()..color = color.withValues(alpha: .15));
+    final p = Paint()
+      ..color = color.withValues(alpha: .75)
+      ..strokeWidth = 1.2;
+    cv.drawLine(const Offset(0.6, 0), Offset(0.6, s.height), p);
+    cv.drawLine(Offset(s.width - 0.6, 0), Offset(s.width - 0.6, s.height), p);
+    for (var x = 2.0; x < s.width - 2.0; x += 4.5) {
+      cv.drawLine(Offset(x, 0.6), Offset(min(x + 2.5, s.width - 1), 0.6), p);
+      cv.drawLine(Offset(x, s.height - 0.6),
+          Offset(min(x + 2.5, s.width - 1), s.height - 0.6), p);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_DashedBoxPainter o) => o.color != color;
 }
 
 /// Actogram — hour of day (rows) × date (columns). The circadian view.

@@ -22,13 +22,19 @@ class TaktText {
   String get sectionTonight => de ? 'Bettzeit heute Nacht' : 'Bedtime tonight';
   String get sectionPulse => de ? 'Puls live' : 'Live pulse';
   String get sectionCards => de ? 'HRV, Ruhepuls, Schritte' : 'HRV, resting HR, steps';
+  String get sectionWater => de ? 'Wasser' : 'Water';
+  String get sectionCaffeine => de ? 'Koffein' : 'Caffeine';
   String get sectionStress => de ? 'Tages-Stress' : 'Daily stress';
   String get sectionWatch => de ? 'Hinweise zum Körper' : 'Body notes';
   String get sectionActivities => de ? 'Aktivitäten' : 'Activities';
   String get sectionWeek => de ? 'Belastung & Erholung' : 'Strain & recovery';
   String lastAt(String time) => de ? 'zuletzt um $time' : 'last at $time';
   String get notConnected => de ? 'Band nicht verbunden' : 'Band not connected';
+  String get firmwareLocked =>
+      de ? 'Firmware 50.43 sperrt Daten' : 'Firmware 50.43 locks data';
+  String get chargingNoLiveHr => de ? 'Lädt · kein Live-Puls' : 'Charging · no live HR';
   String get notWorn => de ? 'Band nicht angelegt' : 'Band not on your wrist';
+  String get noLiveHr => de ? 'Kein Live-Puls' : 'No live pulse';
   String get notPaired => de ? 'Noch kein Band gekoppelt' : 'No band paired yet';
   String get pairBand => de ? 'Band koppeln' : 'Pair a band';
   String get pulseTrace =>
@@ -73,6 +79,7 @@ class TaktText {
   String get loadRecovery => de ? 'Belastung & Erholung' : 'Strain & recovery';
   String get loadLegend => de ? 'Belastung (0–21)' : 'Strain (0–21)';
   String get chargeLegend => de ? 'Batterie am Morgen' : 'Morning charge';
+  String get batteryLeftLegend => de ? 'Batterie-Rest' : 'Battery left';
   String get loadNoneOver => de
       ? 'Kein Tag über dem Limit: Abends blieben überall mindestens 20 % übrig.'
       : 'No day over the limit: at least 20 % was left every evening.';

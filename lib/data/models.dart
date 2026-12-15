@@ -428,6 +428,12 @@ class DeviceState {
   /// gen5-only controls (e.g. a deep-buffer opt-in toggle) without reaching
   /// into the transport layer.
   String? generation;
+  /// Firmware version reported by the current gen5 HELLO (e.g. `50.43.2.0`),
+  /// cleared whenever the link leaves connected/subscribing.
+  String? firmware;
+  /// True when a WHOOP 5.0 / MG band on firmware `50.43.x` answers commands
+  /// but withholds historical and live data on the `data` channel (edge#673).
+  bool firmwareDataLocked = false;
 
   DeviceState({this.connection = 'disconnected'});
 
@@ -456,6 +462,8 @@ class DeviceState {
     alarmEpoch = null;
     strapName = null;
     generation = null;
+    firmware = null;
+    firmwareDataLocked = false;
     connection = 'disconnected';
     standardHrFallback = false;
     needsRepairGuide = false;

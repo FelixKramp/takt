@@ -1,6 +1,10 @@
 import '../profile/alarm.dart' show AlarmScreen;
 import 'circadian_detail.dart' show CircadianDetail;
 import '../../takt/sleep/sleep_score.dart' show ScoreBand;
+import '../../takt/sleep/sleep_head.dart' show TaktSleepHead;
+import '../../takt/sleep/sleep_head_loader.dart' show TaktSleepHeadLoader;
+import '../../takt/sleep/sleep_order.dart'
+    show SleepSection, TaktSleepHost, TaktSleepOrderedColumn;
 import '../../takt/pult_tokens.dart';
 import '../../takt/sleep/night_parts.dart';
 import '../../takt/sleep/sleep_text.dart';
@@ -350,16 +354,16 @@ class SleepData {
     final todayDay = status?['today_day']?.toString();
     var prefer = heldOverNightOf(today) ?? todayDay;
     // TAKT: Sobald die heutige Nacht abgeleitet ist (duration_min != null) und
-    // nicht mehr läuft, direkt heute bevorzugen statt 60 min auf
-    // `showing_prior_overnight == false` zu warten.
+    // nicht mehr läuft (oder vom Nutzer gesetzt/bestätigt wurde), direkt heute
+    // bevorzugen statt 60 min auf `showing_prior_overnight == false` zu warten.
     Map<String, dynamic>? prefetchedTodayNight;
-    if (todayDay != null &&
-        prefer != todayDay &&
-        days.contains(todayDay) &&
-        status?['recovery_state'] != 'night_in_progress') {
+    if (todayDay != null && prefer != todayDay && days.contains(todayDay)) {
       try {
         final tn = await repo.getDaySleepV2(todayDay);
-        if (tn['duration_min'] != null) {
+        final src = tn['sleep_source']?.toString();
+        final userConfirmed = src == 'manual' || src == 'confirmed';
+        if (tn['duration_min'] != null &&
+            (userConfirmed || status?['recovery_state'] != 'night_in_progress')) {
           prefer = todayDay;
           prefetchedTodayNight = tn;
         }
@@ -896,12 +900,99 @@ class _SleepDetailState extends State<SleepDetail> with RevisionReload {
     // one night on disk there is no stepper, and then the subtitle is the only
     // thing that dates the screen, so it names the day the way the stepper
     // would rather than printing the raw yyyy-MM-dd key.
+    final builtHead = widget.head?.call(d.day);
+    final nav = _navRow(c, _day ?? d.day, d.days);
+
+    // TAKT 18.11.: Im Takt-Teilbaum alle Abschnitte des Schlaf-Tabs frei
+    // anordnen wie auf Heute (Score oben, „Schlaf anordnen“ unten).
+    if (TaktLook.on(c)) {
+      final st = SleepText.of(c);
+      final versus = _versusUsual(c, p, d, n);
+      final detailSections = <SleepSection, List<Widget>>{
+        SleepSection.theNight: [
+          if (d.deviceNights.isNotEmpty) ...[
+            DeviceFilter(
+              allLabel: 'Takt',
+              showWithOne: true,
+              options: [
+                for (final dn in d.deviceNights)
+                  (
+                    deviceId: dn['device_id'] as String,
+                    label: (dn['label'] as String?) ?? 'Device',
+                    selectable: true,
+                    reason: null,
+                  ),
+              ],
+              selected: _staging,
+              onSelect: (id) => setState(() {
+                _staging = id;
+                _scrub = null;
+              }),
+            ),
+            const SizedBox(height: S.x2),
+          ],
+          if (_deviceNight(d) case final dn?)
+            _night(c, p, d, dn, device: dn)
+          else ...[
+            _night(c, p, d, n),
+            if (_scrub != null) _scrubCard(c, p, d),
+          ],
+          ...?_windowCard(c, p, d, n),
+        ],
+        SleepSection.phases: [
+          Section(l?.sleepDetailStagesSection ?? 'Stages', _stages(c, p, n)),
+        ],
+        SleepSection.versus: [
+          if (versus != null) Section(st.versus, versus),
+        ],
+        SleepSection.unusual: [
+          if (unusual != null)
+            Section(
+                (daysBehind(_noonOf(d.day)) ?? 0) <= 0
+                    ? (l?.sleepDetailUnusualLastNight ?? 'Unusual last night')
+                    : (l?.sleepDetailUnusualOnDay(prettyDay(d.day, l)) ??
+                        'Unusual on ${prettyDay(d.day, l)}'),
+                unusual),
+        ],
+        SleepSection.signals: [
+          Section(st.signals, _overnight(c, p, d)),
+        ],
+        SleepSection.links: [
+          _taktLinks(c, _day ?? d.day),
+        ],
+      };
+      final trailing = <Widget>[
+        if (d.isLatestNight && !widget.embedded)
+          Section(l?.sleepDetailTonightSection ?? 'Tonight', _tonight(c, p, d)),
+      ];
+      return _frame(
+        c,
+        title,
+        sub: d.days.length < 2 ? dayNavLabel(d.day, l).toUpperCase() : '',
+        [
+          ...nav,
+          if (builtHead is TaktSleepHead || builtHead is TaktSleepHeadLoader)
+            TaktSleepHost(
+              sections: detailSections,
+              trailing: trailing,
+              child: builtHead!,
+            )
+          else
+            TaktSleepOrderedColumn(
+              top: builtHead ?? _answer(c, p, d, n),
+              detailSections: detailSections,
+              trailing: trailing,
+            ),
+        ],
+      );
+    }
+
     return _frame(c, title,
         sub: d.days.length < 2 ? dayNavLabel(d.day, l).toUpperCase() : '', [
-      ..._navRow(c, _day ?? d.day, d.days),
+      ...nav,
 
       // ── 1 · THE ANSWER ──
-      widget.head?.call(d.day) ?? _answer(c, p, d, n),
+      builtHead ?? _answer(c, p, d, n),
 
       // ── 2 · THE NIGHT ITSELF ──
       const SizedBox(height: S.x3),

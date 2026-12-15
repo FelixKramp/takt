@@ -6,6 +6,7 @@ import '../../data/local_repository.dart';
 import '../../ui2/screens/home_screen.dart' show envValue, pointsOf;
 import '../../ui2/screens/sleep_detail.dart' show SleepData;
 import '../../ui2/charts.dart' show SleepStage;
+import '../now.dart';
 import 'night_log.dart';
 import 'sleep_score.dart';
 
@@ -221,7 +222,7 @@ Future<TaktSleepView> loadTaktSleep(LocalRepository repo, {String? want}) async 
   final debtH = envValue(insights['sleep_debt'])?['debt_hours'] as num?;
   if (needSec != null) {
     TaktNightLog.record(
-      dayLabel(DateTime.now()),
+      dayLabel(taktNow()),
       NightNote(
         needMin: (needSec / 60).round(),
         // TAKT 14.11.: Im Bedarf steckt nur der heutige Anteil der Schuld.

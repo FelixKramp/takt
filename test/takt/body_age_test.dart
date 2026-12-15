@@ -22,7 +22,9 @@ import 'package:openstrap_edge/import/whoop_import.dart';
 import 'package:openstrap_edge/l10n/app_localizations.dart';
 import 'package:openstrap_edge/ui2/activity/catalogue.dart';
 import 'package:openstrap_edge/ui2/screens/home_screen.dart' show ChartPoint;
+import 'package:openstrap_edge/state/prefs.dart';
 import 'package:openstrap_edge/takt/health/body_age.dart';
+import 'package:openstrap_edge/takt/health/body_age_order.dart';
 import 'package:openstrap_edge/takt/health/body_age_view.dart';
 import 'package:openstrap_edge/takt/look.dart';
 import 'package:openstrap_edge/ui2/profile/settings.dart' show BodyAgeStudiesScreen;
@@ -393,6 +395,99 @@ void main() {
       expect(find.byKey(const ValueKey('takt-body-age-week-sleep_duration')), findsNothing);
       expect(find.textContaining('Cappuccio'), findsNothing);
       _assertAllDigitsDodged(t);
+    });
+
+    testWidgets('Verlaufskarte zeigt Fortschritt bei >= 2 Wochen und schützt alle Zahlen', (t) async {
+      t.view.physicalSize = const Size(390, 2600);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      final base = BodyAgeCalculator.calculate(
+        realAge: 20,
+        dataDays: 28,
+        avgSleepHours: 7.5,
+        avgSri: 80,
+        avgRhr: 54,
+        avgSteps: 9000,
+        moderateMinPerWeek: 180,
+        intensiveMinPerWeek: 50,
+        strengthMinPerWeek: 90,
+      );
+      final snap = BodyAgeSnapshot(
+        realAge: base.realAge,
+        bodyAge: base.bodyAge,
+        diffYears: base.diffYears,
+        factors: base.factors,
+        dataDays: base.dataDays,
+        history: const [
+          (monday: '2026-10-19', diffYears: -1.0, bodyAge: 19.0),
+          (monday: '2026-10-26', diffYears: -1.6, bodyAge: 18.4),
+          (monday: '2026-11-02', diffYears: -2.2, bodyAge: 17.8),
+        ],
+      );
+      await t.pumpWidget(_wrap(TaktBodyAgeDetail(snapshot: snap)));
+      await t.pump();
+      expect(find.byKey(const ValueKey('takt-body-age-history-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('takt-body-age-history-chart')), findsOneWidget);
+      expect(find.byKey(const ValueKey('takt-body-age-history-compare')), findsOneWidget);
+      expect(find.textContaining('Alterungstempo (3 Wochen)'), findsOneWidget);
+      expect(find.textContaining('langsamer'), findsOneWidget);
+      expect(find.textContaining('×'), findsWidgets);
+      _assertAllDigitsDodged(t);
+
+      // 320 px & Schriftfaktor 2.0 ohne Overflow
+      t.view.physicalSize = const Size(320, 2600);
+      await t.pumpWidget(MaterialApp(
+        locale: const Locale('de'),
+        supportedLocales: AppLocalizations.supportedLocales,
+        localizationsDelegates: AppLocalizations.localizationsDelegates,
+        builder: (ctx, w) => MediaQuery(
+          data: MediaQuery.of(ctx).copyWith(textScaler: const TextScaler.linear(2.0)),
+          child: w!,
+        ),
+        home: TaktLook(child: TaktBodyAgeDetail(snapshot: snap)),
+      ));
+      await t.pump();
+      expect(t.takeException(), isNull);
+    });
+
+    testWidgets('Körperalter anpassen: Reihenfolge ändern und Karten ausblenden', (t) async {
+      t.view.physicalSize = const Size(390, 2600);
+      t.view.devicePixelRatio = 1;
+      addTearDown(t.view.reset);
+      SharedPreferences.setMockInitialValues({});
+      await Prefs.ensureLoaded();
+      BodyAgeOrder.reset();
+      addTearDown(BodyAgeOrder.reset);
+
+      final base = BodyAgeCalculator.calculate(
+        realAge: 20,
+        dataDays: 28,
+        avgSleepHours: 7.5,
+        avgSri: 80,
+        avgRhr: 54,
+        avgSteps: 9000,
+        moderateMinPerWeek: 180,
+        intensiveMinPerWeek: 50,
+        strengthMinPerWeek: 90,
+      );
+      BodyAgeOrder.save([
+        BodyAgeSection.tips,
+        BodyAgeSection.factors,
+        BodyAgeSection.history,
+        BodyAgeSection.pace,
+        BodyAgeSection.recent,
+        BodyAgeSection.method,
+      ]);
+      BodyAgeOrder.saveHidden({BodyAgeSection.method});
+
+      await t.pumpWidget(_wrap(TaktBodyAgeDetail(snapshot: base)));
+      await t.pump();
+      expect(find.byKey(const ValueKey('takt-body-age-tips-card')), findsOneWidget);
+      expect(find.byKey(const ValueKey('takt-body-age-method')), findsNothing);
+      expect(find.byKey(const ValueKey('takt-body-age-arrange')), findsOneWidget);
+      final tipsY = t.getTopLeft(find.byKey(const ValueKey('takt-body-age-tips-card'))).dy;
+      final histY = t.getTopLeft(find.byKey(const ValueKey('takt-body-age-history-empty'))).dy;
+      expect(tipsY, lessThan(histY));
     });
 
     testWidgets('TaktBodyAgeStrip zeigt Korridor, Chrono-Linie, Dot und Verdict', (t) async {

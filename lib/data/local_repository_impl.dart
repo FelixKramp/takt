@@ -419,10 +419,19 @@ class LocalRepositoryImpl extends LocalRepository {
     final wakeFeatures = activityState == 'ready'
         ? null
         : await _wakeFeatures(todayDay);
+    final liveSteps = await LocalDb.resolvedStepsForDay(todayDay);
     final b = sleepBundle ?? activityBundle;
     if (b == null && wakeFeatures == null) {
       return {
-        'daily': const {},
+        'daily': liveSteps.spans.isNotEmpty
+            ? {
+                'steps': _scalarMetric(
+                  liveSteps.total,
+                  'HIGH',
+                  unit: 'steps',
+                ),
+              }
+            : const {},
         'sleep': const {},
         'status': {
           'today_day': todayDay,
@@ -569,14 +578,22 @@ class LocalRepositoryImpl extends LocalRepository {
       ),
       // STEPS — real 100 Hz count (streamed time) + 1 Hz walking estimate for the
       // rest; the derivation combines them and avoids double-counting.
-      'steps': _scalarMetric(
-        activityBundle == null
+      // TAKT: Fall back to today's live phone/band pedometer count whenever the
+      // derived activity bundle is absent or behind, so the Today steps tile
+      // never stays empty until tapped.
+      'steps': () {
+        final derivedSteps = activityBundle == null
             ? (wakeFeatures?['steps'] as num?)?.round()
-            : _scalar(activityBundle, 'steps')?.round(),
-        'ESTIMATE',
-        unit: 'steps',
-        note: activityNote('steps'),
-      ),
+            : _scalar(activityBundle, 'steps')?.round();
+        final useLive = liveSteps.spans.isNotEmpty &&
+            (derivedSteps == null || liveSteps.total > derivedSteps);
+        return _scalarMetric(
+          useLive ? liveSteps.total : derivedSteps,
+          useLive ? 'HIGH' : 'ESTIMATE',
+          unit: 'steps',
+          note: activityNote('steps'),
+        );
+      }(),
     };
 
     final hrv = rmssd == null
@@ -1493,11 +1510,14 @@ class LocalRepositoryImpl extends LocalRepository {
     // day's published total is the one mismatch this screen must not show.
     final st = _sub(await _bundle(date), 'steps');
     final dayTotal = (st?['value'] as num?)?.toInt();
-    // A day answered by the strap's on-chip counter has no coverage spans;
-    // its own hourly spans (stamped by the derive) stand in for them.
-    final counter = r.spans.isEmpty &&
-            st?['source'] == 'strap_counter' &&
-            st?['spans'] is List
+    // A day answered by the strap's on-chip counter has no coverage spans of
+    // its own; its hourly spans (stamped by the derive) stand in for them.
+    // TAKT: Auch wenn das Handy zusätzlich Spannen geschrieben hat, gewinnt
+    // `strap_counter`, solange sein Tageswert mindestens so hoch ist wie
+    // `r.total` (sonst fallen Schritte ohne Handy – z. B. beim Laufen – weg).
+    final counter = st?['source'] == 'strap_counter' &&
+            st?['spans'] is List &&
+            (r.spans.isEmpty || (dayTotal ?? 0) >= r.total)
         ? st!['spans'] as List
         : null;
     // Only for naming: a span that sits inside a session gets that session's
@@ -2127,6 +2147,19 @@ class LocalRepositoryImpl extends LocalRepository {
     // The ring and the push show the pin; the chart, and the Observations log
     // built from it, must have the same number to show.
     final stored = {for (final r in rows) r['date'] as String: r['value']};
+    // TAKT: Schritte von heute direkt aus dem Live-Stand (resolvedStepsForDay /
+    // getDaySteps) übernehmen, damit die Detailansicht nicht auf einem älteren
+    // Derive-Stand in `metric_series` hängen bleibt.
+    if (key == 'steps' && !notOurs.contains(pinDay)) {
+      try {
+        final liveSteps = await getDaySteps(pinDay);
+        final liveTotal = (liveSteps['total'] as num?)?.toInt();
+        final existing = (stored[pinDay] as num?)?.toInt() ?? 0;
+        if (liveTotal != null && liveTotal > existing) {
+          stored[pinDay] = liveTotal;
+        }
+      } catch (_) {}
+    }
     final pinDayValue = pin == null ? null : (day: pin.day, value: pin.value);
     final dates = [
       ...stored.keys,
@@ -3026,10 +3059,13 @@ class LocalRepositoryImpl extends LocalRepository {
     // over the new window the replace-write would land every banked figure as
     // null — strain, calories, HR, zones, the frozen trace — and nothing could
     // rebuild them. Refuse before touching the Health store or the row.
-    if (_hasBankedScore(existing) &&
-        (await LocalDb.hrSamplesInRange(startTs, endTs)).isEmpty) {
-      throw const ManualWindowException(
-          ManualWindowError.scoreNotRecomputable);
+    List<Map<String, Object?>>? preloadedHrRows;
+    if (_hasBankedScore(existing)) {
+      preloadedHrRows = await LocalDb.hrSamplesInRange(startTs, endTs);
+      if (preloadedHrRows.isEmpty) {
+        throw const ManualWindowException(
+            ManualWindowError.scoreNotRecomputable);
+      }
     }
     // Clear the OLD Health window before the retimed row overwrites it — the
     // caller's subsequent exportWorkoutId only deletes inside the NEW window,
@@ -3048,6 +3084,7 @@ class LocalRepositoryImpl extends LocalRepository {
       type: (existing['type'] as String?) ?? 'other',
       existing: existing,
       validateAgainstId: id,
+      preloadedHrRows: preloadedHrRows,
     );
   }
 
@@ -3076,6 +3113,7 @@ class LocalRepositoryImpl extends LocalRepository {
     String? sessionId,
     String source = 'manual',
     ActivitySuggestion? suggestion,
+    List<Map<String, Object?>>? preloadedHrRows,
   }) async {
     // Re-check at the write seam. The form validates live, but its snapshot of
     // saved spans can be stale by the time save is tapped (a background derive
@@ -3090,7 +3128,8 @@ class LocalRepositoryImpl extends LocalRepository {
     );
     if (invalid != null) throw ManualWindowException(invalid);
 
-    final hrRows = await LocalDb.hrSamplesInRange(startTs, endTs);
+    final hrRows =
+        preloadedHrRows ?? await LocalDb.hrSamplesInRange(startTs, endTs);
     final hrTs = [for (final e in hrRows) (e['rec_ts'] as num).toInt()];
     final hrBpm = [for (final e in hrRows) (e['hr'] as num).toInt()];
 

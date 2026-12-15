@@ -408,6 +408,7 @@ PreparedDerivationPayload prepareDerivationPayload(
   SleepWindowOverride? override,
   List<({int startSec, int endSec, String dayKey})> priorSleep = const [],
   List<VendorNight> vendorNights = const [],
+  bool allowHrOnlySleep = false,
 }) {
   if (sub.isEmpty || sub.lastTs == null) {
     return const PreparedDerivationPayload(dataNowSec: 0, days: []);
@@ -418,6 +419,7 @@ PreparedDerivationPayload prepareDerivationPayload(
     override: override,
     priorSleep: priorSleep,
     vendorNights: vendorNights,
+    allowHrOnlySleep: allowHrOnlySleep,
   )) {
     if (targetDay != null && day.date != targetDay) continue;
     final daySub = sub.slice(day.startSec, day.endSec);
@@ -470,6 +472,7 @@ SleepSessionCandidate prepareSleepSessionCandidate(
   SleepWindowOverride? override,
   List<({int startSec, int endSec, String dayKey})> priorSleep = const [],
   List<VendorNight> vendorNights = const [],
+  bool allowHrOnlySleep = false,
 }) {
   // An UNCLAIMED device night (our rows saw under half of it) ending today IS
   // the night: above our detection, below the user's word. It never reaches
@@ -516,7 +519,8 @@ SleepSessionCandidate prepareSleepSessionCandidate(
       targetDay: targetDay,
       override: override,
       priorSleep: priorSleep,
-      vendorNights: claimed);
+      vendorNights: claimed,
+      allowHrOnlySleep: allowHrOnlySleep);
   if (payload.days.isEmpty) return SleepSessionCandidate.absent(targetDay);
   final day = payload.days.first;
   return SleepSessionCandidate(

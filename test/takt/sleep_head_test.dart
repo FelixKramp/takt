@@ -14,7 +14,9 @@ int ts(int d, int h, int m) => DateTime(2026, 11, d, h, m).millisecondsSinceEpoc
 
 final view = TaktSleepView(
   day: '2026-11-08',
-  score: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 89, regularity: 76),
+  // Effizienz-Punkte wie 89 % auf der alten Skala (85–98 %), damit die Nacht
+  // „knapp“ mit 65 bleibt; die Skala selbst prüft sleep_score_test.
+  score: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 84.5, regularity: 76),
   sleptMin: 432,
   needMin: 480,
   needParts: const NightNote(needMin: 480, debtMin: 18, strainMin: 12, napMin: 0),
@@ -102,6 +104,36 @@ void main() {
     expect(find.byKey(const ValueKey('night-gap-2026-11-04')), findsOneWidget);
   });
 
+  testWidgets('Sieben Nächte spreizen 90, 85, 70 und halten Werte unter 50 sichtbar', (t) async {
+    expect(nightBarFrac(90) - nightBarFrac(85), greaterThan(0.08));
+    expect(nightBarFrac(90) - nightBarFrac(70), greaterThan(0.30));
+    expect(nightBarFrac(50), greaterThan(nightBarFrac(40)));
+    expect(nightBarFrac(40), greaterThan(nightBarFrac(30)));
+    expect(nightBarFrac(10), 0.04);
+
+    final spread = TaktSleepView(
+      day: '2026-11-08',
+      score: view.score,
+      sleptMin: view.sleptMin,
+      needMin: view.needMin,
+      nights: const [
+        NightBar('2026-11-05', 40),
+        NightBar('2026-11-06', 90),
+        NightBar('2026-11-07', 85),
+        NightBar('2026-11-08', 70),
+      ],
+    );
+    await pump(t, spread);
+    final h40 = t.getSize(find.byKey(const ValueKey('night-bar-2026-11-05'))).height;
+    final h90 = t.getSize(find.byKey(const ValueKey('night-bar-2026-11-06'))).height;
+    final h85 = t.getSize(find.byKey(const ValueKey('night-bar-2026-11-07'))).height;
+    final h70 = t.getSize(find.byKey(const ValueKey('night-bar-2026-11-08'))).height;
+    expect(h90 - h85, greaterThanOrEqualTo(13), reason: '90=$h90 vs 85=$h85');
+    expect(h90 - h70, greaterThanOrEqualTo(50), reason: '90=$h90 vs 70=$h70');
+    expect(h70, greaterThan(h40 * 2.5), reason: '70=$h70 vs 40=$h40');
+    expect(h40, greaterThan(20), reason: 'unter 50 bleibt sauber sichtbar: $h40');
+  });
+
   testWidgets('C6: Geschlafen gegen Bedarf und die Teile des Bedarfs', (t) async {
     await pump(t, view);
     expect(find.text('Dauer und Bedarf'), findsOneWidget);
@@ -157,6 +189,24 @@ void main() {
       day: '2026-11-08', sleptMin: 432, needMin: 480,
       score: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 89)));
     expect(find.text('noch nicht genug Nächte'), findsOneWidget);
+  });
+
+  testWidgets('TAKT: ohne Effizienz verschwinden Effizienz-Zeile & -Karte automatisch und Gewichtung zeigt 75/25',
+      (t) async {
+    await pump(
+      t,
+      TaktSleepView(
+        day: '2026-12-14',
+        sleptMin: 350,
+        needMin: 491,
+        regularity: 82,
+        score: scoreNight(durationMin: 350, needMin: 491, regularity: 82),
+      ),
+    );
+    expect(find.text('Effizienz'), findsNothing);
+    expect(find.byKey(const ValueKey('efficiency-strips')), findsNothing);
+    expect(find.text('noch nicht genug Nächte'), findsNothing);
+    expect(find.textContaining('Dauer zählt 75 %, Regelmäßigkeit 25 %'), findsOneWidget);
   });
 
   testWidgets('C13: jede Zahl in einer Hülle, keine Ziffer auf dem Streifen', (t) async {

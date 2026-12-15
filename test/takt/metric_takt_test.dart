@@ -4,9 +4,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/l10n/app_localizations.dart';
 import 'package:openstrap_edge/takt/detail/value_card.dart';
 import 'package:openstrap_edge/takt/look.dart';
+import 'package:openstrap_edge/ui2/charts.dart' show LineChart;
 import 'package:openstrap_edge/ui2/live_hr.dart' show LiveHrCard;
 import 'package:openstrap_edge/ui2/screens/metric_detail.dart';
 import 'package:openstrap_edge/ui2/theme.dart';
+import 'package:openstrap_edge/ui2/trend.dart' show UsualRange;
 
 List<({int t, double v})> pts(int n, double base) {
   final now = DateTime.now();
@@ -35,14 +37,23 @@ Future<void> pump(WidgetTester t, String key, double base) async {
 }
 
 void main() {
-  testWidgets('H3: HRV mit Wert-Karte „heute“, Spanne in Punktziffern, Alle Messwerte', (t) async {
+  testWidgets('H3: HRV mit Wert-Karte „heute“, direkt 7-Tage-Verlauf, Spanne in Punktziffern', (t) async {
     await pump(t, 'hrv', 60);
     expect(find.byType(TaktValueCard), findsOneWidget);
     expect(find.text('hrv'), findsOneWidget);
     expect(find.text('heute'), findsOneWidget);
     expect(find.text('Alle Messwerte'), findsOneWidget);
     expect(find.text('Nerd stats'), findsNothing);
-    final lowest = find.text('60').first;
+    // HRV öffnet direkt auf 7 Tage: die Kurve ist sofort sichtbar.
+    final lines = t
+        .widgetList<CustomPaint>(find.byType(CustomPaint))
+        .map((c) => c.painter)
+        .whereType<LineChart>()
+        .toList();
+    expect(lines, isNotEmpty);
+    // Im 7-Tage-Chart taucht „60“ auch als Y-Achsen-Tick auf; der Wert in
+    // „Dein üblicher Bereich“ steht darunter in Doto-Punktziffern.
+    final lowest = find.text('60').last;
     expect(t.widget<Text>(lowest).style?.fontFamily, 'Doto');
   });
 
@@ -55,5 +66,27 @@ void main() {
   testWidgets('H5: Schritte mit Wert-Karte', (t) async {
     await pump(t, 'steps', 8000);
     expect(find.byType(TaktValueCard), findsOneWidget);
+  });
+
+  test('HRV-Achse bleibt kompakt statt auf 0–200 ms aufzublähen', () {
+    // Typischer Fall, der vorher über UsualRange.axis -> 0..200 sprang:
+    final a1 = compactHrvAxis(
+      const [58, 64, 71, 69, 75, 62, 68],
+      band: const UsualRange(45, 85),
+    );
+    expect(a1, isNotNull);
+    expect(a1!.min, 20);
+    expect(a1.max, 100);
+    expect(a1.ticks, 3);
+
+    // Etwas höherer Bereich: 40–130 ms -> 0..150 statt 0..200
+    final a2 = compactHrvAxis(
+      const [48, 72, 95, 118, 128],
+      band: const UsualRange(55, 110),
+    );
+    expect(a2, isNotNull);
+    expect(a2!.max, lessThanOrEqualTo(150));
+    expect(a2.min, lessThanOrEqualTo(48));
+    expect(a2.max, greaterThanOrEqualTo(128));
   });
 }

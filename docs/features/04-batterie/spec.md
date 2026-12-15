@@ -48,6 +48,13 @@ der Erholung lag.
 - **D8** – Displaystreifen
   Ausgangslage: Streifen eingestellt · Handlung: Heute-Tab ansehen · Ergebnis: Keine Ziffer von
   Ring und Diagramm liegt auf dem Streifen (Regel B5).
+- **D9** – Morgens wach bestätigen
+  Ausgangslage: Morgens, die Nacht ist erkannt, aber die 30 Minuten Wachzeit sind noch nicht um,
+  unter den Ringen steht „Batterie wird berechnet“ · Handlung: Balken antippen · Ergebnis: Die
+  erkannte Nacht gilt als bestätigt, der Balken zeigt „Wird berechnet…“, danach steht die
+  Batterie auf Heute. Kein Wechsel in den Schlaf-Screen. Eine Meldung nennt die Aufwachzeit und
+  bietet „Rückgängig“. Ohne erkannte Aufwachzeit öffnet der Tipp den Schlaf-Screen zum Setzen der
+  Zeiten. Synct das Band noch, passiert nichts außer dem Hinweis, gleich nochmal zu tippen.
 
 ## Randfälle
 - Ein Tag ohne Strain-Wert: Die Batterie bleibt bei der Ladung vom Morgen, mit dem Hinweis
@@ -67,3 +74,4 @@ Aus vorhandenen Werten berechnet (Erholung, Strain, Strain-Verlauf), nichts Neue
 2026-11-09 · D2 · Felix: sanftere Kurve statt linear. Linear wäre fast jeder Handballtag unter 20 % gefallen (Strain 16 bei 78 % ergäbe 19 %), und D7 hätte nichts mehr ausgesagt.
 2026-11-09 · D6 · Bau: sieben Batterie-Säulen statt zwei Linien. Zwei Linien mit verschiedenen Skalen (0 bis 100 % und 0 bis 21) lassen sich nicht gegeneinander lesen. In der Säule sieht man Ladung, Rest und Verbrauch direkt.
 2026-11-09 · D2, D4, D7 · Prüfung: Die Strain-Kurve von OpenStrap sinkt an ruhigen Abenden wieder. Weil Aufladen ein Nicht-Ziel ist, rechnen Ring, Detail, Kurve und Wochensäulen mit dem höchsten Strain des Tages bis dahin.
+2026-11-27 · D9 · Felix: Der Tipp auf „Batterie wird berechnet“ öffnete den Schlaf-Screen, der bei normal erkannten Nächten nur „Zeiten selbst setzen“ anbot. Gewünscht war, dass der Tipp die Batterie rechnet. Jetzt bestätigt er die erkannte Nacht direkt, eine bestätigte Nacht ist sofort fertig.

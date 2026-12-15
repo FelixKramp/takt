@@ -18,21 +18,89 @@ void main() {
 
   group('Puls', () {
     final at = DateTime(2026, 11, 6, 14, 32);
-    test('A6: Live-Wert hat Vorrang', () {
-      final s = pulseStateOf(live: 72, last: LastPulse(70, at), paired: true, connected: true);
+    test('A6: Live-Wert hat Vorrang (auch bei charging/wristOn=false)', () {
+      final s = pulseStateOf(
+        live: 72,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+        charging: true,
+        wristOn: false,
+      );
       expect(s.kind, PulseKind.live);
       expect(s.bpm, 72);
     });
     test('A18: Ohne Live-Wert bleibt der letzte Wert mit Grund', () {
-      final s = pulseStateOf(live: null, last: LastPulse(70, at), paired: true, connected: false);
+      final s = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: false,
+        charging: true,
+        wristOn: false,
+      );
       expect(s.kind, PulseKind.stale);
       expect(s.bpm, 70);
       expect(s.at, at);
       expect(s.reason, PulseReason.notConnected);
     });
-    test('A18: Verbunden ohne Messwert heißt nicht angelegt', () {
-      final s = pulseStateOf(live: null, last: LastPulse(70, at), paired: true, connected: true);
-      expect(s.reason, PulseReason.notWorn);
+    test('A18: Verbunden ohne Messwert unterscheidet Laden, nicht angelegt und kein Live-Puls', () {
+      final offWrist = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+        wristOn: false,
+      );
+      expect(offWrist.reason, PulseReason.notWorn);
+
+      final chargingOnWrist = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+        charging: true,
+        wristOn: true,
+      );
+      expect(chargingOnWrist.reason, PulseReason.charging);
+
+      final chargingOffWrist = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+        charging: true,
+        wristOn: false,
+      );
+      expect(chargingOffWrist.reason, PulseReason.charging);
+
+      final wornNoHr = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+        wristOn: true,
+      );
+      expect(wornNoHr.reason, PulseReason.noLiveHr);
+
+      final unknownWrist = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+      );
+      expect(unknownWrist.reason, PulseReason.noLiveHr);
+
+      final locked = pulseStateOf(
+        live: null,
+        last: LastPulse(70, at),
+        paired: true,
+        connected: true,
+        firmwareLocked: true,
+        charging: true,
+        wristOn: false,
+      );
+      expect(locked.reason, PulseReason.firmwareLocked);
     });
     test('A7: Live-Strom läuft nur, solange der Puls sichtbar ist', () {
       var open = 0;

@@ -1,3 +1,4 @@
+import 'takt/journal/morning_sheet_flow.dart' show kMorningSheetRouteName;
 import 'takt/look.dart';
 import 'takt/today/takt_today_screen.dart';
 import 'takt/today/visibility.dart';
@@ -534,7 +535,9 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       );
       _leftAt = null;
       if (back && mounted) {
-        Navigator.of(context).popUntil((r) => r.isFirst);
+        Navigator.of(context).popUntil(
+          (r) => r.isFirst || r.settings.name == kMorningSheetRouteName,
+        );
         _go(ShellDomain.today);
         taktTodayReturned.value++;
       }

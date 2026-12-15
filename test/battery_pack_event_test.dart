@@ -14,6 +14,7 @@ import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/ble/ble_engine.dart';
+import 'package:openstrap_edge/ble/ble_state.dart';
 import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_protocol/openstrap_protocol.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
@@ -111,6 +112,113 @@ void main() {
       b.buffer.asByteData().setUint16(35, 1001, Endian.little);
       engine.debugAbsorbDecoded(_decoded(b));
       expect(engine.state.batteryPackPct, isNull);
+    });
+
+    test('TAKT: live pack removal clears stuck charging=true', () {
+      final engine = newEngine();
+      final t = _now();
+      engine.state.charging = true;
+      engine.debugAbsorbDecoded(_decoded(_at(_packRemoved, t)));
+      expect(engine.state.charging, isFalse);
+      expect(engine.state.chargingTs, t);
+    });
+
+    test('TAKT: replayed hours-old pack removal does not clear fresh charging=true', () {
+      final engine = newEngine();
+      engine.state.charging = true;
+      // _packRemoved carries an old historical timestamp.
+      engine.debugAbsorbDecoded(_decoded(hexToBytes(_packRemoved)));
+      expect(engine.state.charging, isTrue);
+    });
+
+    test('TAKT: pack removal older than chargingTs does not clear charging=true', () {
+      final engine = newEngine();
+      final t = _now();
+      engine.state.charging = true;
+      engine.state.chargingTs = t;
+      engine.debugAbsorbDecoded(_decoded(_at(_packRemoved, t - 30)));
+      expect(engine.state.charging, isTrue);
+    });
+
+    test('TAKT: rev-1 HELLO charging=true blocks recent (<30m) replayed pack removal, allows newer live removal', () {
+      final engine = newEngine();
+      final t = _now();
+      final body = Uint8List(Gen5HelloInfo.semanticBodyLen);
+      final v = ByteData.sublistView(body);
+      body[0] = 1;
+      v.setUint32(1, 500, Endian.little);
+      body[5] = 1; // charging = true
+      v.setUint32(6, t, Endian.little);
+      body[91] = 50;
+      body[92] = 43;
+      body[93] = 2;
+      body[94] = 0;
+      body[102] = 1;
+      engine.debugAbsorbDecoded(Decoded('cmd_response', {
+        'gen5_hello': Gen5HelloInfo.parse(body)!,
+      }));
+      expect(engine.state.charging, isTrue);
+      expect(engine.state.chargingTs, isNull);
+      expect(engine.state.firmware, '50.43.2.0');
+
+      // Replayed pack removal 10 min BEFORE HELLO (within 30-min freshness window)
+      // must NOT clear fresh charging=true from HELLO.
+      engine.debugAbsorbDecoded(_decoded(_at(_packRemoved, t - 600)));
+      expect(engine.state.charging, isTrue);
+
+      // Genuine live removal AFTER HELLO clears charging=false.
+      engine.debugAbsorbDecoded(_decoded(_at(_packRemoved, t + 10)));
+      expect(engine.state.charging, isFalse);
+      expect(engine.state.chargingTs, t + 10);
+    });
+
+    test('TAKT: rev-3 HELLO populates state.firmware via gen5HelloRev3Firmware', () {
+      final engine = newEngine();
+      final body = Uint8List(104);
+      body[0] = 3; // hello revision 3
+      body[96] = 50;
+      body[97] = 43;
+      body[98] = 2;
+      body[99] = 0;
+      engine.debugAbsorbDecoded(Decoded('cmd_response', {
+        'gen5_hello': Gen5HelloInfo.parse(body)!,
+      }));
+      expect(engine.state.firmware, '50.43.2.0');
+    });
+
+    test('TAKT: isDataLockedFirmware matches 50.43.* only', () {
+      expect(isDataLockedFirmware('50.43.1.0'), isTrue);
+      expect(isDataLockedFirmware('50.43.2.0'), isTrue);
+      expect(isDataLockedFirmware('50.43.0'), isTrue);
+      expect(isDataLockedFirmware('50.42.0.0'), isFalse);
+      expect(isDataLockedFirmware('50.44.0.0'), isFalse);
+      expect(isDataLockedFirmware(''), isFalse);
+      expect(isDataLockedFirmware(null), isFalse);
+    });
+
+    test('TAKT: link drop and DeviceState.reset clear firmware and firmwareDataLocked', () {
+      final engine = newEngine();
+      engine.state.firmware = '50.43.2.0';
+      engine.state.firmwareDataLocked = true;
+      engine.markReconnecting();
+      expect(engine.state.firmware, isNull);
+      expect(engine.state.firmwareDataLocked, isFalse);
+
+      engine.state.firmware = '50.43.2.0';
+      engine.state.firmwareDataLocked = true;
+      engine.state.reset();
+      expect(engine.state.firmware, isNull);
+      expect(engine.state.firmwareDataLocked, isFalse);
+    });
+
+    test('TAKT: realtime_hr > 0 clears firmwareDataLocked, hr == 0 does not', () {
+      final engine = newEngine();
+      engine.state.firmwareDataLocked = true;
+      engine.debugAbsorbDecoded(Decoded('realtime_hr', {'hr': 0, 'wearing': true}));
+      expect(engine.state.firmwareDataLocked, isTrue);
+
+      engine.debugAbsorbDecoded(Decoded('realtime_hr', {'hr': 68, 'wearing': true}));
+      expect(engine.state.firmwareDataLocked, isFalse);
     });
   });
 

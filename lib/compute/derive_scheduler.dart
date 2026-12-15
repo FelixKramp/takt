@@ -58,6 +58,7 @@ class DeriveScheduler {
   /// Cleared on release, so the next session holds again from scratch.
   bool _workoutHoldExpired = false;
   Timer? _workoutCapTimer;
+  bool _manualHold = false;
 
   /// The gate the drain actually checks: live workout, cap not yet blown.
   bool get _workoutHeld => _workoutActive && !_workoutHoldExpired;
@@ -160,6 +161,21 @@ class DeriveScheduler {
     _arm();
   }
 
+  /// Holds scheduled background derive jobs while an explicit user action
+  /// (e.g. sleep override / full re-analysis) is waiting for the engine latch.
+  void setManualHold(bool active) {
+    if (_manualHold == active) return;
+    _manualHold = active;
+    if (active) {
+      _timer?.cancel();
+      _timer = null;
+      onChanged();
+      return;
+    }
+    onChanged();
+    if (_pendingLight || _pendingHeavy) _arm();
+  }
+
   /// Foreground/background gate. While backgrounded, derivation is held (heavy
   /// compute on a background BLE wake gets the app killed by the OS). Queued jobs
   /// stay durable and drain when we come back to the foreground.
@@ -202,7 +218,12 @@ class DeriveScheduler {
   }
 
   void _arm() {
-    if (_disposed || _running || _offloadActive || _background || _workoutHeld) {
+    if (_disposed ||
+        _running ||
+        _offloadActive ||
+        _background ||
+        _workoutHeld ||
+        _manualHold) {
       return;
     }
     if (!_pendingLight && !_pendingHeavy) {
@@ -217,7 +238,13 @@ class DeriveScheduler {
   }
 
   Future<void> _drain() async {
-    if (_running || _offloadActive || _background || _workoutHeld) return;
+    if (_running ||
+        _offloadActive ||
+        _background ||
+        _workoutHeld ||
+        _manualHold) {
+      return;
+    }
     _timer?.cancel();
     _timer = null;
     final job = await LocalDb.takeNextComputeJob();
@@ -231,7 +258,7 @@ class DeriveScheduler {
     // land) inside it — at which point running the pass is exactly what the
     // gate exists to prevent. The job is already marked `running` by
     // takeNextComputeJob, so hand it back rather than leaving it claimed.
-    if (_offloadActive || _background || _workoutHeld) {
+    if (_offloadActive || _background || _workoutHeld || _manualHold) {
       if (id != null && id.isNotEmpty) {
         await LocalDb.requeueComputeJob(id);
       }
