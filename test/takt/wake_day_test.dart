@@ -22,6 +22,7 @@ import 'package:openstrap_edge/takt/today/day_pulse.dart';
 import 'package:openstrap_edge/takt/today/pulse_display.dart';
 import 'package:openstrap_edge/takt/today/pulse_state.dart';
 import 'package:openstrap_edge/takt/today/takt_today_screen.dart';
+import 'package:openstrap_edge/takt/now.dart';
 import 'package:openstrap_edge/takt/today/wake_day.dart';
 import 'package:openstrap_edge/theme/theme_controller.dart';
 import 'package:openstrap_edge/ui2/screens/home_screen.dart';
@@ -295,6 +296,29 @@ void main() {
       expect(d.day, '2026-11-11');
       expect(d.latestDay, '2026-11-11');
       expect(d.night['duration_min'], 465);
+    });
+
+    test('Schlaf-Tab ohne heutige Nacht: morgens heute statt der Nacht von gestern (16.12.)', () async {
+      final before = taktNow;
+      addTearDown(() => taktNow = before);
+      final repo = _MorningSyncFakeRepo(todaySleepReady: false);
+      taktNow = () => DateTime(2026, 11, 11, 8, 0);
+      expect((await SleepData.load(repo, preferToday: true)).day, '2026-11-11');
+      expect((await SleepData.load(repo)).day, '2026-11-10');
+      // Heute noch ohne Tagesergebnis: trotzdem heute, nie die Nacht von gestern.
+      final bare = _NoTodayRowRepo();
+      final d = await SleepData.load(bare, want: '2026-11-11', preferToday: true);
+      expect(d.day, '2026-11-11');
+      expect(d.hasNight, isFalse);
+      expect(d.night, isEmpty);
+      taktNow = () => DateTime(2026, 11, 11, 1, 0);
+      expect((await SleepData.load(repo, preferToday: true)).day, '2026-11-10');
+    });
+
+    test('„Kein Schlaf“ kommt auf Heute an, dort wird nicht weiter gefragt', () async {
+      final now = DateTime(2026, 11, 11, 8, 0);
+      expect((await loadTaktDay(_RejectedTodayRepo(), now: now)).sleepRejected, isTrue);
+      expect((await loadTaktDay(_MorningSyncFakeRepo(todaySleepReady: false), now: now)).sleepRejected, isFalse);
     });
 
     test('loadTaktDay übernimmt am Morgen sofort Schlaf, Batterie, Ruhepuls und HRV von heute', () async {
@@ -744,4 +768,23 @@ class _ManualTodaySleepFakeRepo extends LocalRepository {
   Future<Map<String, dynamic>> getChart(String metric,
           {int? from, int? to, Set<String> signals = const {}}) async =>
       {};
+}
+
+class _NoTodayRowRepo extends _MorningSyncFakeRepo {
+  _NoTodayRowRepo() : super(todaySleepReady: false);
+  @override
+  Future<List<String>> availableDays() async => ['2026-11-10'];
+  // Wie das echte Repository: ohne Zeile für heute kommt die letzte Nacht.
+  @override
+  Future<Map<String, dynamic>> getDaySleepV2(String date) =>
+      super.getDaySleepV2('2026-11-10');
+}
+
+class _RejectedTodayRepo extends _MorningSyncFakeRepo {
+  _RejectedTodayRepo() : super(todaySleepReady: false);
+  @override
+  Future<Map<String, dynamic>> getDaySleepV2(String date) async =>
+      date == '2026-11-11'
+          ? {'sleep_source': 'rejected'}
+          : await super.getDaySleepV2(date);
 }

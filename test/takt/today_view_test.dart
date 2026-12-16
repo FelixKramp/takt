@@ -444,6 +444,43 @@ void main() {
       expect(ring, HomeRingKind.sleep);
     });
 
+    // 16.12.: Ohne erkannte Nacht tat der Balken beim Tippen nichts und
+    // verschwand, sobald kein Sync lief.
+    final noNight = HomeData(strain: m(0.1), steps: m(54));
+    testWidgets('ohne Nacht am Morgen: Balken bleibt und führt zum Schlaf-Screen', (t) async {
+      for (final syncing in [false, true]) {
+        HomeRingKind? ring;
+        await pump(t, TaktTodayView(
+          data: noNight,
+          pulse: livePulse,
+          now: now,
+          syncing: syncing,
+          onRing: (k) => ring = k,
+          onConfirmWake: () {},
+        ));
+        expect(find.text('Noch keine Nacht erkannt'), syncing ? findsNothing : findsOneWidget);
+        expect(find.byKey(const ValueKey('takt-battery-wait-bar')), syncing ? findsOneWidget : findsNothing);
+        await t.tap(find.byKey(const ValueKey('takt-battery-wait')));
+        expect(ring, HomeRingKind.sleep);
+      }
+    });
+
+    testWidgets('als „Kein Schlaf“ markiert: kein Hinweis', (t) async {
+      await pump(t, TaktTodayView(
+        data: noNight, pulse: livePulse, now: now, sleepRejected: true, onRing: (_) {}));
+      expect(find.byKey(const ValueKey('takt-battery-wait')), findsNothing);
+    });
+
+    testWidgets('ohne Nacht vor 5 Uhr: kein Hinweis, die Nacht kommt erst', (t) async {
+      await pump(t, TaktTodayView(
+        data: noNight,
+        pulse: livePulse,
+        now: DateTime(2026, 11, 26, 1, 10),
+        onRing: (_) {},
+      ));
+      expect(find.byKey(const ValueKey('takt-battery-wait')), findsNothing);
+    });
+
     testWidgets('während der Bestätigung: „Wird berechnet…“, kein zweiter Tipp', (t) async {
       HomeRingKind? ring;
       var confirmed = 0;

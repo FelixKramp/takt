@@ -6855,6 +6855,10 @@ class BleEngine {
             'code=${f['haptics_termination_code']} ts=${event.tsEpoch}');
         return;
       case EventId.highFreqSyncPrompt:
+        // TAKT 16.12.: A firmware-locked band prompts about once a minute
+        // around the usual wake time but never hands over records. Answering
+        // each prompt held derivation for over an hour every morning.
+        if (state.firmwareDataLocked) return;
         _log(
           '[SYNC] HighFreq prompt received — scheduling a one-shot historical refresh.',
         );

@@ -194,6 +194,22 @@ void main() {
         'batterie_woche');
   });
 
+  testWidgets('Heute ohne erkannte Nacht (16.12.)', (t) async {
+    t.view.physicalSize = const Size(390, 844);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    await t.pumpWidget(app(Scaffold(
+      body: TaktLook(child: TaktTodayView(
+        data: HomeData(steps: Metric.parse({'value': 1240})),
+        pulse: const PulseView(state: PulseState(PulseKind.live, bpm: 64), trace: [62, 64, 63]),
+        now: DateTime(2026, 11, 26, 8, 42),
+        onRing: (_) {},
+      )),
+    )));
+    await t.pump();
+    await shot(t, find.byType(Scaffold).first, 'heute_ohne_nacht');
+  });
+
   testWidgets('README Galerie (Phone-Format)', (t) async {
     Future<void> phone(Widget w, String name) async {
       t.view.physicalSize = const Size(400, 865);

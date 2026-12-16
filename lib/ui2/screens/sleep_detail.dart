@@ -11,6 +11,8 @@ import '../../takt/sleep/sleep_text.dart';
 import '../../takt/stripe/stripe.dart';
 import '../../takt/header.dart';
 import '../../takt/look.dart';
+import '../../takt/now.dart';
+import '../../takt/today/wake_day.dart' show kWakeDayCutoffHour;
 import '../../l10n/display_text.dart';
 // SLEEP — one question, answered in three seconds, then revealed by scrolling.
 //
@@ -342,7 +344,12 @@ class SleepData {
     return null;
   }
 
-  static Future<SleepData> load(LocalRepository repo, {String? want}) async {
+  /// [preferToday] (TAKT 16.12.): from [kWakeDayCutoffHour] on, a today
+  /// without any night opens as today instead of the night before. Otherwise
+  /// the Takt tab offered yesterday's night for editing, and the times typed
+  /// for this morning had nowhere to go.
+  static Future<SleepData> load(LocalRepository repo,
+      {String? want, bool preferToday = false}) async {
     final today = await repo.getToday();
     // THE NIGHT `getToday` ACTUALLY SERVED. Home's Sleep card is that night, so
     // tapping it has to open that night. Resolving on `today_day` alone opened
@@ -366,14 +373,30 @@ class SleepData {
             (userConfirmed || status?['recovery_state'] != 'night_in_progress')) {
           prefer = todayDay;
           prefetchedTodayNight = tn;
+        } else if (preferToday &&
+            tn['duration_min'] == null &&
+            tn['wake_ts'] == null &&
+            taktNow().hour >= kWakeDayCutoffHour) {
+          prefer = todayDay;
+          prefetchedTodayNight = tn;
         }
       } catch (_) {}
     }
     final latest = pickDay(days, null, prefer);
-    final day = pickDay(days, want, prefer);
+    // Asked for today before its first derive: stay on today. Falling back
+    // would draw yesterday's night under today's date and let it be edited.
+    // The repository does that too: for a today without a row it serves the
+    // latest bundle, so neither the night nor the timeline is read from it.
+    final bareToday = preferToday &&
+        want != null &&
+        want == todayLabel(taktNow()) &&
+        !days.contains(want);
+    final day = bareToday ? want : pickDay(days, want, prefer);
     if (day == null) return SleepData(days: days, latestDay: latest);
 
-    final night = day == todayDay && prefetchedTodayNight != null
+    final night = bareToday
+        ? const <String, dynamic>{}
+        : day == todayDay && prefetchedTodayNight != null
         ? prefetchedTodayNight
         : await repo.getDaySleepV2(day);
     var deviceNights = const <Map<String, Object?>>[];
@@ -382,7 +405,9 @@ class SleepData {
     } on UnimplementedError {
       // A repository without per-device nights: ours only.
     }
-    final timeline = await repo.getDayTimeline(day);
+    final timeline = bareToday
+        ? const <String, dynamic>{}
+        : await repo.getDayTimeline(day);
     final cd = await repo.getInsights();
     final coach = cd['sleep_coach'];
     final needEnv = coach is Map ? coach['need'] : null;
@@ -702,7 +727,8 @@ class _SleepDetailState extends State<SleepDetail> with RevisionReload {
       app = context.read<AppState>();
     } catch (_) {}
     try {
-      final d = await SleepData.load(repo, want: _day);
+      final d = await SleepData.load(repo,
+          want: _day, preferToday: TaktLook.on(context));
       var correctable = true;
       var wholeNightKept = true;
       var confirmable = true;

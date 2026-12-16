@@ -10,6 +10,7 @@ import '../../l10n/app_localizations.dart';
 import '../../ui2/screens/home_screen.dart'
     show ChartPoint, HomeData, HomeRingKind, RingView, ringViewOf;
 import '../takt_text.dart';
+import '../today/wake_day.dart' show kWakeDayCutoffHour;
 
 /// Unter diesem Rest am Abend gilt ein Tag als „mehr belastet als erholt“ (D7).
 const kBatteryLow = 20;
@@ -144,6 +145,7 @@ class BatteryWaitStatus {
     this.syncing = false,
     this.deriving = false,
     this.canConfirmSleep = false,
+    this.noNight = false,
   });
 
   /// 0.0…1.0 bei bekannter Aufwachzeit, sonst null (unbestimmter Balken).
@@ -154,6 +156,10 @@ class BatteryWaitStatus {
   final bool syncing;
   final bool deriving;
   final bool canConfirmSleep;
+
+  /// Es ist Morgen und für heute gibt es noch gar keine Nacht (16.12.). Der
+  /// Balken bleibt dann stehen und führt zur Eingabe der Schlafzeiten.
+  final bool noNight;
 }
 
 /// Liefert einen Wartestatus samt Fortschritt (0…1) und Restminuten, solange
@@ -166,6 +172,7 @@ BatteryWaitStatus? batteryWaitStatus({
   int? wakeSec,
   bool syncing = false,
   bool deriving = false,
+  bool sleepRejected = false,
 }) {
   if (!isToday) return null;
   final ready = data.readiness.value != null &&
@@ -175,7 +182,13 @@ BatteryWaitStatus? batteryWaitStatus({
 
   final inProgress = data.recoveryState == 'night_in_progress' ||
       data.recoveryState == 'provisional';
-  if (!inProgress && !syncing && !deriving) return null;
+  // „Kein Schlaf“ ist eine Antwort, dann wird nicht weiter gefragt.
+  final noNight = !inProgress &&
+      !sleepRejected &&
+      wakeSec == null &&
+      data.sleepMin.value == null &&
+      now.hour >= kWakeDayCutoffHour;
+  if (!inProgress && !noNight && !syncing && !deriving) return null;
 
   if (wakeSec != null) {
     final nowSec = now.millisecondsSinceEpoch ~/ 1000;
@@ -199,6 +212,7 @@ BatteryWaitStatus? batteryWaitStatus({
     remainingMin: null,
     syncing: syncing,
     deriving: deriving,
-    canConfirmSleep: inProgress,
+    canConfirmSleep: inProgress || noNight,
+    noNight: noNight,
   );
 }

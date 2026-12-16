@@ -1420,15 +1420,57 @@ List<PhysioDay> calendarDays(
                   daytimeHr.sublist(0, daytimeHr.length ~/ 2);
             }
           }
-          final cand = ana.hrLedSleepWindow(
+          bool acceptable(ana.HrLedWindow? w) =>
+              w != null &&
+              fallbackNightAcceptable(w.onsetSec, w.offsetSec,
+                  tzOffsetSec: tzOffset(w.onsetSec),
+                  habitualMidsleepSec: habitualMidsleepSec);
+          var cand = ana.hrLedSleepWindow(
             hrSlice,
             tsSlice,
             hrBaseline: effectiveHrBaseline,
           );
-          if (cand != null &&
-              fallbackNightAcceptable(cand.onsetSec, cand.offsetSec,
-                  tzOffsetSec: tzOffset(cand.onsetSec),
-                  habitualMidsleepSec: habitualMidsleepSec)) {
+          // TAKT 16.12.: After evening sport the sleeping HR stays up and sits
+          // just above p25 * 0.90, so the night only appeared in the evening
+          // once the day's own HR had raised p25. No night found: try once
+          // more against the median of the waking day BEFORE (* 0.90, still a
+          // 10 % dip). Only that day, so the window does not drift while today
+          // goes on. Three guards keep a waking stretch from passing for it:
+          // enough of that day on record, the median capped near p25 so a
+          // workout on a gappy day cannot lift the threshold above waking HR,
+          // and an end in this day's morning, never in an evening or at the
+          // cut at midnight.
+          if (allowHrOnlySleep &&
+              hrBaseline == null &&
+              dataEnd >= dayStart + kSecondHrAttemptFromSec &&
+              !acceptable(cand)) {
+            final eveHr = <double>[
+              for (var i = 0; i < hrSlice.length; i++)
+                if (hrSlice[i] > 0 &&
+                    tsSlice[i] < dayStart - 2 * 3600 &&
+                    tsSlice[i] >= dayStart - 14 * 3600)
+                  hrSlice[i],
+            ];
+            if (eveHr.length >= kSecondHrAttemptMinBaselineSec) {
+              eveHr.sort();
+              final base = math.min(eveHr[eveHr.length ~/ 2],
+                  eveHr[eveHr.length ~/ 4] * kSecondHrAttemptMaxOverP25);
+              // Every 5th second is enough and keeps the second pass cheap.
+              const step = 5;
+              final second = ana.hrLedSleepWindow(
+                [for (var i = 0; i < hrSlice.length; i += step) hrSlice[i]],
+                [for (var i = 0; i < tsSlice.length; i += step) tsSlice[i]],
+                hrBaseline: [base],
+                smoothSec: 300 / step,
+              );
+              if (second != null &&
+                  second.offsetSec >= dayStart + kSecondHrAttemptFirstWakeSec &&
+                  second.offsetSec <= dayStart + kSecondHrAttemptLastWakeSec) {
+                cand = second;
+              }
+            }
+          }
+          if (cand != null && acceptable(cand)) {
             final s2 = ana.segmentSleep(
               accelSlice,
               hrSlice,
@@ -1609,6 +1651,20 @@ int tzOffsetSecondsAt(int epochSec) =>
     DateTime.fromMillisecondsSinceEpoch(epochSec * 1000, isUtc: false)
         .timeZoneOffset
         .inSeconds;
+
+/// TAKT 16.12.: the second, looser HR-only attempt runs only once the record
+/// reaches this far past local midnight (5 h, the hour Takt's day turns over).
+const int kSecondHrAttemptFromSec = 5 * 3600;
+
+/// Seconds of HR the day before must hold to judge a night by it.
+const int kSecondHrAttemptMinBaselineSec = 4 * 3600;
+
+/// The second attempt's baseline stays within this factor of that day's p25.
+const double kSecondHrAttemptMaxOverP25 = 1.10;
+
+/// Where a night found by the second attempt may end, past local midnight.
+const int kSecondHrAttemptFirstWakeSec = 4 * 3600;
+const int kSecondHrAttemptLastWakeSec = 15 * 3600;
 
 /// Shortest HR-led fallback window that may stand as a day's main sleep.
 const int kFallbackNightMinSec = 3 * 3600;

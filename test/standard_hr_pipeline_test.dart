@@ -772,6 +772,43 @@ void main() {
       });
     });
 
+    test('band prompts on a locked band start no offload and do not hold derivation (16.12.)',
+        () async {
+      Future<(List<Uint8List>, List<bool>)> prompt({required bool locked}) async {
+        final frames = <Uint8List>[];
+        final offload = <bool>[];
+        final engine = BleEngine(
+          onRecord: (_, _) async {},
+          onState: (_) {},
+          onOffloadState: offload.add,
+        );
+        engine.debugInstallFakeLink(
+          onWrite: (f) async {
+            frames.add(f);
+            return true;
+          },
+          band: BandProfile.gen5,
+          listening: true,
+        );
+        engine.state.firmwareDataLocked = locked;
+        final inner = Uint8List(12);
+        inner[0] = PacketType.event;
+        inner[1] = 0x07;
+        ByteData.sublistView(inner)
+          ..setUint16(2, EventId.highFreqSyncPrompt, Endian.little)
+          ..setUint32(4, 1786000000, Endian.little);
+        engine.debugReceiveFrame(Frame(inner, true, true), role: 'events');
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+        return (frames, offload);
+      }
+
+      final locked = await prompt(locked: true);
+      expect(locked.$1, isEmpty);
+      expect(locked.$2, isEmpty);
+      final open = await prompt(locked: false);
+      expect(open.$1, isNotEmpty, reason: 'control: an open band still answers');
+    });
+
     test('requestForegroundSync skips SEND_HISTORICAL_DATA and offload lock once firmwareDataLocked is true',
         () async {
       final frames = <Uint8List>[];

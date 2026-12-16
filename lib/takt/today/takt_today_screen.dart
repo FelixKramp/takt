@@ -93,6 +93,7 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
   DayStressAnalysis? _dayStress;
   double? _dayStrainPeak;
   int? _wakeSec;
+  bool _sleepRejected = false;
   bool _confirmingWake = false;
   bool _wasBusy = false;
   bool _morningSheetOpen = false;
@@ -286,6 +287,7 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
         _hrv = loaded.hrv;
         _dayStrainPeak = loaded.strainPeak;
         _wakeSec = isActive ? loaded.window.wakeSec : null;
+        _sleepRejected = loaded.sleepRejected;
         _dayPulse = dayPulse;
         _items = todayActivities(
           workouts,
@@ -809,6 +811,7 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
             syncing: syncing,
             deriving: deriving,
             wakeSec: isToday ? _wakeSec : null,
+            sleepRejected: _sleepRejected,
             pulse: isToday
                 ? PulseDisplay(
                     onTap: () => _push(
@@ -871,6 +874,7 @@ class TaktTodayView extends StatelessWidget {
     this.syncing = false,
     this.deriving = false,
     this.wakeSec,
+    this.sleepRejected = false,
     this.header,
     this.watch,
     this.loading = false,
@@ -956,6 +960,7 @@ class TaktTodayView extends StatelessWidget {
   final bool syncing;
   final bool deriving;
   final int? wakeSec;
+  final bool sleepRejected;
   final Widget? header;
   final List<Widget>? watch;
   final void Function(HomeRingKind)? onRing;
@@ -1140,6 +1145,7 @@ class TaktTodayView extends StatelessWidget {
                     isToday: isToday,
                     now: now ?? taktNow(),
                     wakeSec: wakeSec,
+                    sleepRejected: sleepRejected,
                     syncing: syncing,
                     deriving: deriving,
                   );
@@ -1470,6 +1476,9 @@ class _BatteryWaitBar extends StatelessWidget {
     final p = P.of(c);
     final de = Localizations.localeOf(c).languageCode == 'de';
     final rem = status.remainingMin;
+    // Nichts läuft und es gibt keine Nacht: kein Balken, der Fortschritt vorgibt.
+    final idle =
+        status.noNight && !status.syncing && !status.deriving && !confirming;
     final rightLabel = confirming
         ? (de ? 'Wird berechnet…' : 'Calculating…')
         : rem != null && rem > 0
@@ -1498,36 +1507,42 @@ class _BatteryWaitBar extends StatelessWidget {
               const SizedBox(width: S.x2),
               Expanded(
                 child: Text(
-                  de ? 'Batterie wird berechnet' : 'Calculating battery',
+                  idle
+                      ? (de ? 'Noch keine Nacht erkannt' : 'No night found yet')
+                      : (de ? 'Batterie wird berechnet' : 'Calculating battery'),
                   style: F.cap.copyWith(color: p.ink, fontWeight: FontWeight.w700),
                 ),
               ),
-              const SizedBox(width: S.x2),
-              StripeDodge(
-                line: true,
-                align: 1,
-                child: Text(
-                  rightLabel,
-                  key: const ValueKey('takt-battery-wait-eta'),
-                  style: F.cap.copyWith(
-                    color: Pult.orangeFor(p.dark),
-                    fontWeight: FontWeight.w700,
+              if (!idle) ...[
+                const SizedBox(width: S.x2),
+                StripeDodge(
+                  line: true,
+                  align: 1,
+                  child: Text(
+                    rightLabel,
+                    key: const ValueKey('takt-battery-wait-eta'),
+                    style: F.cap.copyWith(
+                      color: Pult.orangeFor(p.dark),
+                      fontWeight: FontWeight.w700,
+                    ),
                   ),
                 ),
-              ),
+              ],
             ],
           ),
-          const SizedBox(height: S.x2),
-          ClipRRect(
-            borderRadius: R.rPill,
-            child: LinearProgressIndicator(
-              key: const ValueKey('takt-battery-wait-bar'),
-              value: status.progress,
-              minHeight: 6,
-              backgroundColor: p.track,
-              valueColor: const AlwaysStoppedAnimation<Color>(Pult.orange),
+          if (!idle) ...[
+            const SizedBox(height: S.x2),
+            ClipRRect(
+              borderRadius: R.rPill,
+              child: LinearProgressIndicator(
+                key: const ValueKey('takt-battery-wait-bar'),
+                value: status.progress,
+                minHeight: 6,
+                backgroundColor: p.track,
+                valueColor: const AlwaysStoppedAnimation<Color>(Pult.orange),
+              ),
             ),
-          ),
+          ],
           if (onConfirmSleep != null) ...[
             const SizedBox(height: S.x2),
             StripeDodge(

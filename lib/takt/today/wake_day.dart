@@ -163,6 +163,7 @@ class TaktDayLoaded {
     required this.strainCurve,
     this.todayHasSleep = false,
     this.nightInProgress = false,
+    this.sleepRejected = false,
   });
 
   final String dayId;
@@ -175,6 +176,9 @@ class TaktDayLoaded {
   final List<double?> strainCurve;
   final bool todayHasSleep;
   final bool nightInProgress;
+
+  /// Die heutige Nacht wurde als „Kein Schlaf“ markiert.
+  final bool sleepRejected;
 }
 
 int? _noonSec(String day) {
@@ -631,6 +635,7 @@ Future<TaktDayLoaded> loadTaktDay(
       strainCurve: const [],
       todayHasSleep: todayHasSleep,
       nightInProgress: nightInProgress,
+      sleepRejected: sleepSrc == 'rejected',
     );
   }
 
@@ -721,5 +726,6 @@ Future<TaktDayLoaded> loadTaktDay(
     strainCurve: adjusted.curve,
     todayHasSleep: todayHasSleep,
     nightInProgress: nightInProgress,
+    sleepRejected: sleepSrc == 'rejected',
   );
 }
