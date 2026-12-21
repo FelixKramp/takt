@@ -212,7 +212,18 @@ class _ScoreCard extends StatelessWidget {
           if (s.efficiency != null)
             _Part(t.efficiencyPart, view.effPct == null ? '' : '${view.effPct!.round()} %',
                 s.efficiency, accent),
-          _Part(t.regularityPart, '', s.regularity, accent),
+          _Part(
+            t.regularityPart,
+            view.regularity == null
+                ? ''
+                : t.regularityScoreDetail(
+                    view.regularity!,
+                    has7: view.regularity7 != null,
+                    has28: view.regularity28 != null,
+                  ),
+            s.regularity,
+            accent,
+          ),
           const SizedBox(height: S.x1),
           StripeDodge(
             line: true,
@@ -431,6 +442,22 @@ class _RegularityCard extends StatelessWidget {
             child: Text(t.recLegend, textAlign: TextAlign.end, style: F.cap.copyWith(color: p.ink2)),
           ),
         ]),
+        if (view.regularity7 != null ||
+            view.regularity28 != null ||
+            view.regularityPrevDay != null) ...[
+          const SizedBox(height: S.x2),
+          StripeDodge(
+            line: true,
+            child: Text(
+              t.regularityBreakdown(
+                view.regularity7?.toString() ?? '–',
+                view.regularity28?.toString() ?? '–',
+                view.regularityPrevDay?.toString() ?? '–',
+              ),
+              style: F.cap.copyWith(color: p.ink2),
+            ),
+          ),
+        ],
         const SizedBox(height: S.x3),
         SizedBox(
           height: h,

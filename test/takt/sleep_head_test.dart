@@ -27,6 +27,9 @@ final view = TaktSleepView(
   effPct: 89,
   awakenings: 9,
   regularity: 76,
+  regularity7: 83,
+  regularity28: 73,
+  regularityPrevDay: 98,
   nights: const [
     NightBar('2026-11-02', 71),
     NightBar('2026-11-03', 88),
@@ -50,23 +53,30 @@ final view = TaktSleepView(
   awake: const [Run(0, 0.03), Run(0.34, 0.36)],
 );
 
-Widget host(Widget child, {double width = 390}) => MaterialApp(
-      locale: const Locale('de'),
+Widget host(Widget child, {double width = 390, Locale locale = const Locale('de'), EdgeInsets padding = EdgeInsets.zero}) =>
+    MaterialApp(
+      locale: locale,
       supportedLocales: AppLocalizations.supportedLocales,
       localizationsDelegates: AppLocalizations.localizationsDelegates,
-      home: Scaffold(body: SingleChildScrollView(child: child)),
+      home: Scaffold(body: SingleChildScrollView(padding: padding, child: child)),
     );
 
 void main() {
   tearDown(() => TaktStripe.fraction.value = null);
 
-  Future<void> pump(WidgetTester t, TaktSleepView v, {double height = 2600}) async {
+  Future<void> pump(
+    WidgetTester t,
+    TaktSleepView v, {
+    double height = 2600,
+    Locale locale = const Locale('de'),
+    EdgeInsets padding = EdgeInsets.zero,
+  }) async {
     t.view.physicalSize = Size(390, height);
     t.view.devicePixelRatio = 1;
     t.platformDispatcher.alwaysUse24HourFormatTestValue = true;
     addTearDown(t.view.reset);
     addTearDown(t.platformDispatcher.clearAlwaysUse24HourTestValue);
-    await t.pumpWidget(host(TaktSleepHead(view: v)));
+    await t.pumpWidget(host(TaktSleepHead(view: v), locale: locale, padding: padding));
     await t.pump();
   }
 
@@ -156,9 +166,28 @@ void main() {
   testWidgets('C7: Regelmäßigkeit mit Wert, Diagramm und Empfehlung für heute', (t) async {
     await pump(t, view);
     expect(find.text('76'), findsWidgets);
+    expect(find.text('76 · 7/28 T.'), findsOneWidget);
+    expect(find.text('7 Tage: 83 · 28 Tage: 73 · Vortag: 98'), findsOneWidget);
     expect(find.byKey(const ValueKey('regularity-chart')), findsOneWidget);
     expect(find.text('gestrichelt: empfohlen für jeden Tag'), findsOneWidget);
     expect(find.textContaining('ins Bett 23:15, aufstehen 07:00'), findsOneWidget);
+  });
+
+  testWidgets('C7: nach Pause über 7 Tage steht 28 T. am Balken und – bei fehlenden Teilen', (t) async {
+    await pump(
+      t,
+      TaktSleepView(
+        day: '2026-11-20',
+        sleptMin: 432,
+        needMin: 480,
+        effPct: 89,
+        regularity: 78,
+        regularity28: 78,
+        score: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 89, regularity: 78),
+      ),
+    );
+    expect(find.text('78 · 28 T.'), findsOneWidget);
+    expect(find.text('7 Tage: – · 28 Tage: 78 · Vortag: –'), findsOneWidget);
   });
 
   testWidgets('C8: Effizienz, Streifen, Wachzeit und Aufwachereignisse', (t) async {
@@ -206,7 +235,32 @@ void main() {
     expect(find.text('Effizienz'), findsNothing);
     expect(find.byKey(const ValueKey('efficiency-strips')), findsNothing);
     expect(find.text('noch nicht genug Nächte'), findsNothing);
+    expect(find.text('82'), findsWidgets);
+    expect(find.textContaining('7/28 T.'), findsNothing);
+    expect(find.textContaining('7 Tage:'), findsNothing);
     expect(find.textContaining('Dauer zählt 75 %, Regelmäßigkeit 25 %'), findsOneWidget);
+  });
+
+  testWidgets('C7: englische Texte für 7/28-Tage-Regelmäßigkeit', (t) async {
+    await pump(t, view, locale: const Locale('en'));
+    expect(find.text('76 · 7/28 d'), findsOneWidget);
+    expect(find.text('7 days: 83 · 28 days: 73 · Prev day: 98'), findsOneWidget);
+
+    await pump(
+      t,
+      TaktSleepView(
+        day: '2026-11-20',
+        sleptMin: 432,
+        needMin: 480,
+        effPct: 89,
+        regularity: 78,
+        regularity28: 78,
+        score: scoreNight(durationMin: 432, needMin: 480, efficiencyPct: 89, regularity: 78),
+      ),
+      locale: const Locale('en'),
+    );
+    expect(find.text('78 · 28 d'), findsOneWidget);
+    expect(find.text('7 days: – · 28 days: 78 · Prev day: –'), findsOneWidget);
   });
 
   testWidgets('C13: jede Zahl in einer Hülle, keine Ziffer auf dem Streifen', (t) async {
@@ -228,6 +282,35 @@ void main() {
         for (final r in h.paintedDigitRects()) {
           final hit = r.right > x - kStripeGap + 0.01 && r.left < x + kStripeGap - 0.01;
           expect(hit, isFalse, reason: 'Streifen bei $x: $r');
+        }
+      }
+    }
+  });
+
+  testWidgets('C13: 100er-Werte mit Außenabstand (390 px, DE & EN) ohne Overflow oder Streifenkontakt',
+      (t) async {
+    final full = TaktSleepView(
+      day: '2026-11-08',
+      score: scoreNight(durationMin: 480, needMin: 480, efficiencyPct: 95, regularity: 100),
+      sleptMin: 480,
+      needMin: 480,
+      effPct: 95,
+      regularity: 100,
+      regularity7: 100,
+      regularity28: 100,
+      regularityPrevDay: 100,
+    );
+    for (final loc in const [Locale('de'), Locale('en')]) {
+      await pump(t, full, locale: loc, padding: const EdgeInsets.symmetric(horizontal: 16));
+      for (final f in const [0.15, 0.5, 0.85]) {
+        TaktStripe.fraction.value = f;
+        await t.pump();
+        final x = f * 390;
+        for (final h in t.allRenderObjects.whereType<RenderStripeDodge>()) {
+          for (final r in h.paintedDigitRects()) {
+            final hit = r.right > x - kStripeGap + 0.01 && r.left < x + kStripeGap - 0.01;
+            expect(hit, isFalse, reason: '${loc.languageCode} Streifen bei $x: $r');
+          }
         }
       }
     }

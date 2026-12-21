@@ -45,6 +45,9 @@ class TaktSleepView {
     this.effPct,
     this.awakenings,
     this.regularity,
+    this.regularity7,
+    this.regularity28,
+    this.regularityPrevDay,
     this.nights = const [],
     this.week = const [],
     this.bedRecTonight,
@@ -62,8 +65,9 @@ class TaktSleepView {
   final NightNote? needParts;
   final double? effPct, awakenings;
 
-  /// Rohwert der Regelmäßigkeit (SRI), zur Anzeige.
-  final int? regularity;
+  /// Regelmäßigkeit (50/50 aus 7 und 28 Tagen, bzw. vorhandenes Fenster)
+  /// plus die drei einzelnen Fenster zur Anzeige.
+  final int? regularity, regularity7, regularity28, regularityPrevDay;
   final List<NightBar> nights;
   final List<WeekNight> week;
   final int? bedRecTonight, wakeRecTonight;
@@ -100,15 +104,93 @@ int? _clockSinceEvening(int? minOfDay) {
   return minOfDay >= 20 * 60 ? minOfDay - 20 * 60 : minOfDay + 4 * 60;
 }
 
-Map<String, num> _sriByDate(Object? regularityEnv) {
+class _SriPairEntry {
+  const _SriPairEntry(this.date, this.sri, this.agreement, this.cases);
+  final String date;
+  final double sri;
+  final double? agreement, cases;
+}
+
+class _RegularityWindow {
+  const _RegularityWindow({this.combined, this.week, this.month, this.prevDay});
+  final double? combined, week, month, prevDay;
+}
+
+final _isoDay = RegExp(r'^\d{4}-\d{2}-\d{2}$');
+
+List<_SriPairEntry> _sriPairs(Object? regularityEnv) {
   final v = envValue(regularityEnv);
-  final out = <String, num>{};
+  final byDate = <String, _SriPairEntry>{};
   for (final p in (v?['pairs'] as List?) ?? const []) {
-    if (p is Map && p['date'] != null && p['sri'] is num) {
-      out[p['date'].toString()] = p['sri'] as num;
+    if (p is! Map) continue;
+    final date = p['date'];
+    if (date is! String || !_isoDay.hasMatch(date)) continue;
+    final parsed = DateTime.tryParse(date);
+    if (parsed == null || dayLabel(parsed) != date) continue;
+    final ag = p['agreement'];
+    final ca = p['cases'];
+    final sri = p['sri'];
+    if (ag == null && ca == null) {
+      if (sri is! num || !sri.isFinite || sri < -100 || sri > 100) continue;
+      byDate[date] = _SriPairEntry(date, sri.toDouble(), null, null);
+      continue;
     }
+    if (ag is! num ||
+        ca is! num ||
+        !ag.isFinite ||
+        !ca.isFinite ||
+        ag < 0 ||
+        ca <= 0 ||
+        ag > ca) {
+      continue;
+    }
+    final computed = 200.0 * ag / ca - 100.0;
+    final val = (sri is num && sri.isFinite && sri >= -100 && sri <= 100)
+        ? sri.toDouble()
+        : computed;
+    byDate[date] = _SriPairEntry(date, val, ag.toDouble(), ca.toDouble());
   }
-  return out;
+  return byDate.values.toList();
+}
+
+String _daysBefore(String day, int days) {
+  final d = DateTime.parse(day);
+  final shifted = DateTime.utc(d.year, d.month, d.day - days);
+  return '${shifted.year.toString().padLeft(4, '0')}-'
+      '${shifted.month.toString().padLeft(2, '0')}-'
+      '${shifted.day.toString().padLeft(2, '0')}';
+}
+
+double? _windowSri(List<_SriPairEntry> pairs, String from, String to) {
+  final matched = [
+    for (final p in pairs)
+      if (p.date.compareTo(from) >= 0 && p.date.compareTo(to) <= 0) p,
+  ];
+  if (matched.isEmpty) return null;
+  final allWeighted = matched.every((p) => p.agreement != null && p.cases != null);
+  if (allWeighted) {
+    var ag = 0.0, ca = 0.0;
+    for (final p in matched) {
+      ag += p.agreement!;
+      ca += p.cases!;
+    }
+    if (ca <= 0) return null;
+    return 200.0 * ag / ca - 100.0;
+  }
+  var sum = 0.0;
+  for (final p in matched) {
+    sum += p.sri;
+  }
+  return sum / matched.length;
+}
+
+_RegularityWindow _regularityFor(List<_SriPairEntry> pairs, String day) {
+  final r7 = _windowSri(pairs, _daysBefore(day, 6), day);
+  final r28 = _windowSri(pairs, _daysBefore(day, 27), day);
+  final rPrev = _windowSri(pairs, day, day);
+  final combined =
+      (r7 != null && r28 != null) ? 0.5 * r7 + 0.5 * r28 : (r28 ?? r7);
+  return _RegularityWindow(combined: combined, week: r7, month: r28, prevDay: rPrev);
 }
 
 List<Run> _runs(List<SleepStage?> cols, bool Function(SleepStage s) keep) {
@@ -145,8 +227,7 @@ TaktSleepView buildSleepView({
   final napNow = _round(coachMap['nap_credit_min'] as num?);
   final bedTonight = _round(envValue(coachMap['bedtime'])?['bedtime_min_of_day'] as num?);
   final wakeTonight = _round(envValue(coachMap['wake'])?['wake_min_of_day'] as num?);
-  final sriAll = envValue(insights['regularity'])?['sri'] as num?;
-  final sriBy = _sriByDate(insights['regularity']);
+  final pairs = _sriPairs(insights['regularity']);
 
   if (day == null) {
     return TaktSleepView(bedRecTonight: bedTonight, wakeRecTonight: wakeTonight);
@@ -155,18 +236,19 @@ TaktSleepView buildSleepView({
   final slept = _round(n['duration_min'] as num?);
   final eff = (n['efficiency'] as num?) == null ? null : (n['efficiency'] as num) * 100;
 
-  NightScore scoreFor(String x, {num? dur, num? effPct}) {
+  NightScore scoreFor(String x, {num? dur, num? effPct, _RegularityWindow? reg}) {
     final need = needForNight(x, log, needNow: needNow, strainNowMin: strainNow, napNowMin: napNow);
     return scoreNight(
       durationMin: dur ?? _at(sleepChart, x),
       needMin: need.needMin,
       efficiencyPct: effPct ?? _at(effChart, x),
-      regularity: sriBy[x] ?? sriAll,
+      regularity: (reg ?? _regularityFor(pairs, x)).combined,
     );
   }
 
+  final regToday = _regularityFor(pairs, day);
   final need = needForNight(day, log, needNow: needNow, strainNowMin: strainNow, napNowMin: napNow);
-  final score = scoreFor(day, dur: slept, effPct: eff);
+  final score = scoreFor(day, dur: slept, effPct: eff, reg: regToday);
 
   final days = <String>[day];
   while (days.length < 7) {
@@ -202,7 +284,10 @@ TaktSleepView buildSleepView({
     wakeTs: n['wake_ts'] as int?,
     effPct: eff?.toDouble(),
     awakenings: d.awakenings,
-    regularity: _round(sriBy[day] ?? sriAll),
+    regularity: _round(regToday.combined),
+    regularity7: _round(regToday.week),
+    regularity28: _round(regToday.month),
+    regularityPrevDay: _round(regToday.prevDay),
     nights: nights,
     week: week,
     bedRecTonight: bedTonight,

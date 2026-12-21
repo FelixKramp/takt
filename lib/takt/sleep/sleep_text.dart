@@ -47,6 +47,15 @@ class SleepText {
   String get durationPart => de ? 'Dauer zu Bedarf' : 'Duration vs need';
   String get efficiencyPart => de ? 'Effizienz' : 'Efficiency';
   String get regularityPart => de ? 'Regelmäßigkeit' : 'Regularity';
+  String regularityScoreDetail(int value, {required bool has7, required bool has28}) {
+    if (has7 && has28) return de ? '$value · 7/28 T.' : '$value · 7/28 d';
+    if (has28) return de ? '$value · 28 T.' : '$value · 28 d';
+    if (has7) return de ? '$value · 7 T.' : '$value · 7 d';
+    return '$value';
+  }
+  String regularityBreakdown(String week, String month, String prev) => de
+      ? '7 Tage: $week · 28 Tage: $month · Vortag: $prev'
+      : '7 days: $week · 28 days: $month · Prev day: $prev';
   String durationOf(String a, String b) => de ? '$a von $b' : '$a of $b';
   String get notEnoughNights => de ? 'noch nicht genug Nächte' : 'not enough nights yet';
   String get weights => de
