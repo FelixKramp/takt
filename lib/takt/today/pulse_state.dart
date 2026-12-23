@@ -11,6 +11,9 @@ enum PulseReason {
   noLiveHr,
 }
 
+/// Ablage des letzten Pulses ([LastPulse.encode]).
+const kLastPulseKey = 'takt.last_pulse';
+
 class LastPulse {
   const LastPulse(this.bpm, this.at);
   final int bpm;

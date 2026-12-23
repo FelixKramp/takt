@@ -219,6 +219,11 @@
 
         <!-- Boot receiver: restarts EdgeTrackingService + headless auto-connect after reboot.
              Handles BOOT_COMPLETED + QUICKBOOT_POWERON. -->
+        <!-- TAKT (Feature 20): Live-Puls für den Startbildschirm „Pult". Offen, weil Pult
+             eine andere App ist; TaktPulse.kt prüft Paket und Signatur des Absenders. -->
+        <service
+            android:name=".TaktPulseService"
+            android:exported="true" />
         <!-- TAKT (Feature 15): Aktivitätswechsel des Handys von den Play-Diensten. -->
         <receiver
             android:name=".TaktMotionReceiver"
@@ -359,6 +364,8 @@
         <package android:name="com.google.android.apps.healthdata" />
         <!-- TAKT (Feature 16): Text an die Claude-App geben. -->
         <package android:name="com.anthropic.claude" />
+        <!-- TAKT (Feature 20): Absender-Prüfung für den Live-Puls. -->
+        <package android:name="local.felix.pult" />
         <!-- Lets url_launcher find a Custom Tabs browser for the "Sign in with
              ChatGPT" page (LaunchMode.inAppBrowserView); without it Android 11+
              falls back to a WebView. -->

@@ -3,9 +3,10 @@
 Übergabe zwischen Agenten (Claude Code, Antigravity). Beschreibt nur den
 **aktuellen** Stand (höchstens ~30 Zeilen, öffentlich — nichts Privates).
 
-**Aktualisiert:** 2026-12-21 · **Letzter Commit:** lokal `main` (Build 59, unpushed; Basis `origin/main` `10fd0968`) · **Version:** 0.5.1+59
+**Aktualisiert:** 2026-12-23 · **Letzter Commit:** lokal `main` (Build 60, unpushed; Basis `origin/main` `10fd0968`) · **Version:** 0.5.1+60
 
 ## Zuletzt dazugekommen
+- 23.12. (Claude, Build 60): **Feature 20 – Live-Puls für den Startbildschirm „Pult“** (`TaktPulse.kt`, `lib/takt/pult_pulse.dart`): gebundener Dienst, gibt den Puls nur an Pult weiter (Paket und Signatur geprüft) und nur, solange dort jemand zuschaut. Anmelden weckt bei gekoppeltem Band den Aufzeichnungsdienst. Im Emulator geprüft, ohne echtes Band.
 - 21.12. (Antigravity, Build 59): **Regelmäßigkeit im Schlaf-Tab über 7 und 28 Tage** (`sleep_tab_data.dart`, `sleep_text.dart`, `sleep_head.dart`, `docs/features/03-schlafscore/spec.md`):
   - Je Nacht `x` jetzt 50/50-Schnitt aus dem 7-Tage- (`[x − 6 T., x]`) und 28-Tage-SRI (`[x − 27 T., x]`), nach beobachteten Minuten gewichtet (`agreement`/`cases`, Rückfall Mittelwert von `sri` ohne Zählfelder), ohne Zukunftsdaten, strikte Datums-/Zählfeldprüfung und Deduplizierung je Tag.
   - Ohne 7-Tage-Paare zählt der 28-Tage-Wert; ohne Paare in 28 Tagen bleibt es `null` (kein Rückfall auf ältere Werte). Körperalter und Upstream unverändert.
@@ -24,6 +25,7 @@
 - Bekannt: `test/takt/today_screen_test.dart` (`A8: Abgeschlossenes Training wird gespeichert`) hängt aktuell / läuft in Timeout; übrige Takt-Tests grün (`TZ=Asia/Tokyo` umgeht Mitternachts-Randfälle).
 
 ## Offen
+- Build 60 auf dem Pixel installieren und den Live-Puls in Pult mit echtem Band prüfen.
 - Build 59 (7-/28-Tage-Regelmäßigkeit), Nacht nach Abendsport und Feature-19-Karten am Gerät testen; Pushen nach `origin/main` erst nach Freigabe.
 - Ohne Verbindung zum Handy fehlt der Puls im Basis-Modus dauerhaft (Band liefert nichts nach), betrifft vor allem Training.
 - Mac-App (vorgeschlagen, Bau noch nicht freigegeben); Benachrichtigungstexte in `l10n`; iOS-Simulator-Build.

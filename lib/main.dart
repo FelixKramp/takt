@@ -21,6 +21,7 @@ import 'telemetry/firebase_bridge.dart';
 import 'package:workmanager/workmanager.dart';
 import 'dart:async';
 import 'dart:io';
+import 'takt/pult_pulse.dart' show PultPulse;
 import 'takt/stripe/stripe.dart' show TaktStripe;
 import 'takt/claude/week_prompt.dart' show WeekPrompt;
 import 'takt/health/body_age_order.dart' show BodyAgeOrder;
@@ -207,7 +208,8 @@ Future<void> main() async {
   runApp(
     MultiProvider(
       providers: [
-        ChangeNotifierProvider(create: (_) => AppState(), lazy: false),
+        // TAKT (Feature 20): Live-Puls an den Startbildschirm „Pult" weitergeben.
+        ChangeNotifierProvider(create: (_) => PultPulse.attach(AppState()), lazy: false),
         ChangeNotifierProvider<ThemeController>.value(value: theme),
         ChangeNotifierProvider<UnitsController>.value(value: units),
         ChangeNotifierProvider<ClockFormatController>.value(value: clockFormat),

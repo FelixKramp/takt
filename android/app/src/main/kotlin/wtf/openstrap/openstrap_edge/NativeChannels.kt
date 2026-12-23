@@ -90,6 +90,8 @@ object NativeChannels {
         TaktMotion.register(engine, app)
         // TAKT: Neigungs-Stream für die Batterie-Flüssigkeit im Heute-Ring.
         TaktTilt.register(engine, app)
+        // TAKT (Feature 20): Live-Puls an den Startbildschirm „Pult" weitergeben.
+        TaktPulse.register(engine)
         // TAKT: Echten Hardware-Zustand der Taschenlampe verfolgen (verhindert Desync).
         ensureTorchCallback(app)
 

@@ -4983,6 +4983,12 @@ class AppState extends ChangeNotifier {
     if (age > liveHrMaxAge.inMilliseconds) return null;
     return device.liveHr;
   }
+
+  // TAKT (Feature 20): Zeitpunkt zum Wert von [liveHr], in ms.
+  int? get liveHrAtMs {
+    final id = liveHrDeviceId;
+    return id == null ? device.liveHrAt : _liveHrTraceAt[id] ?? device.liveHrAt;
+  }
   // The locally-set value is authoritative: the band has no independent alarm
   // source (its alarm is always what the app last wrote, and SET_ALARM is
   // HW-verified), while the GET_ALARM readback format is unconfirmed and was

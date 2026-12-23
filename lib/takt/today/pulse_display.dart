@@ -17,7 +17,6 @@ import 'pulse_state.dart';
 import 'visibility.dart';
 import '../stripe/stripe.dart';
 
-const _kLastPulse = 'takt.last_pulse';
 const kPulseHeight = 112.0;
 
 /// Der echte Puls: besitzt den Live-Strom, solange er zu sehen ist.
@@ -46,7 +45,7 @@ class _PulseDisplayState extends State<PulseDisplay> with WidgetsBindingObserver
 
   Future<void> _restore() async {
     final prefs = await SharedPreferences.getInstance();
-    final last = LastPulse.decode(prefs.getString(_kLastPulse));
+    final last = LastPulse.decode(prefs.getString(kLastPulseKey));
     if (mounted && _last == null) setState(() => _last = last);
   }
 
@@ -79,7 +78,7 @@ class _PulseDisplayState extends State<PulseDisplay> with WidgetsBindingObserver
     _savedAt = now;
     final encoded = _last!.encode();
     unawaited(SharedPreferences.getInstance()
-        .then((p) => p.setString(_kLastPulse, encoded)));
+        .then((p) => p.setString(kLastPulseKey, encoded)));
   }
 
   @override
