@@ -61,9 +61,13 @@ class _ActivityPickerState extends State<ActivityPicker> {
 
   void _pick(BuildContext c, Activity a) {
     if (widget.onPick != null) return widget.onPick!(c, a);
+    final takt = TaktLook.peek(c);
     Navigator.of(c).push(MaterialPageRoute(
-        builder: (_) =>
-            ActivitySetup(a, weightKg: widget.weightKg, host: widget.host)));
+        builder: (_) {
+          final next =
+              ActivitySetup(a, weightKg: widget.weightKg, host: widget.host);
+          return takt ? TaktLook(child: next) : next;
+        }));
   }
 
   @override

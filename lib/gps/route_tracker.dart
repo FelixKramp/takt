@@ -73,6 +73,10 @@ class RouteTracker {
   /// map. Optional; when null, vertices are drawn in the neutral colour.
   final int Function()? zoneNow;
 
+  /// TAKT (Feature 21): Optional callback for every accepted GPS point (used
+  /// by TaktSkiController so live ski analytics share the single GPS stream).
+  final void Function(RoutePoint point)? onPoint;
+
   /// No accepted fix for this long while running → [stalled] flips true. This
   /// is DISTINCT from [error] (an explicit stream error): geolocator can just
   /// stop delivering fixes silently (OS killed the location service, screen
@@ -91,6 +95,7 @@ class RouteTracker {
     this.maxSpeedMps = rmath.kMaxPlausibleSpeedMps,
     this.rejectStreakLimit = 3,
     this.zoneNow,
+    this.onPoint,
     this.stallAfter = const Duration(seconds: 15),
     this.pathEmitEvery = const Duration(seconds: 1),
   });
@@ -233,7 +238,7 @@ class RouteTracker {
       // AT ALL beyond this ceiling, even damped — a real user report of a
       // transient implausible live pace (e.g. "1:45/km" mid-jog) showed a
       // single such reading still visibly swayed the displayed number.
-      final clamped = math.min(rawSpeed, rmath.kMaxPlausibleSpeedMps);
+      final clamped = math.min(rawSpeed, maxSpeedMps);
       currentSpeedMps.value = rmath.emaSpeed(currentSpeedMps.value, clamped);
     }
 
@@ -248,6 +253,7 @@ class RouteTracker {
     );
     _last = p;
     _buffer.add(p);
+    onPoint?.call(p);
 
     _vertices.add(RouteVertex(p.latLng, zoneNow?.call(), gapBefore: gapBefore));
     // Emit a fresh list so ValueNotifier listeners rebuild — throttled to ~1/s.

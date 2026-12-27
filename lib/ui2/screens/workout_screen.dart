@@ -33,6 +33,9 @@ import '../../state/clock_format.dart' show formatClockOf;
 import '../../state/units_controller.dart';
 // TAKT (Feature 18): Direktstart eines Gym-Trainingsplans aus Gesundheit → Training.
 import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
+// TAKT (Feature 21): Ski- & Snowboard-Auswertung und Live-Bridge.
+import '../../takt/ski/ski_analyzer.dart' show analyzeSkiSession;
+import '../../takt/ski/ski_models.dart' show SkiTelemetryData, isSkiSport;
 import '../activity/catalogue.dart';
 import '../activity/day_strain.dart';
 import '../activity/live.dart';
@@ -1326,6 +1329,8 @@ ActivityHost activityHost(AppState app,
     bandConnected: app.isConnected,
     // TAKT (Feature 17): Live-Wiederholungszähler-Bridge.
     reps: app.liveRepBridge,
+    // TAKT (Feature 21): Live-Ski-/Snowboard-Bridge.
+    ski: app.liveSkiBridge,
   );
 }
 
@@ -1360,6 +1365,7 @@ LiveFeed _feedOf(AppState app) {
     // DENSE, not the hole-free variant: this feeds the summary's chart, whose
     // x axis is the session clock. `perMinuteHr()` is for statistics.
     hrCurve: _curveOverSession(w),
+    route: _liveNormalisedRoute(app.routeTracker?.path.value),
     distanceKm: app.liveDistanceKm,
     gpsActive: app.routeTracking,
     bandConnected: app.isConnected,
@@ -1475,7 +1481,15 @@ Future<ActivityResult> _finishSession(
   // read here is the whole route.
   try {
     final route = await app.repo?.getWorkoutRoute(id);
-    if (route != null && route.hasPath) return _withRoute(draft, route);
+    if (route != null && route.hasPath) {
+      SkiTelemetryData? skiTelemetry;
+      if (isSkiSport(draft.activity.typeKey)) {
+        try {
+          skiTelemetry = SkiTelemetryData.decode(await LocalDb.skiTelemetry(id));
+        } catch (_) {}
+      }
+      return _withRoute(draft, route, skiTelemetry: skiTelemetry);
+    }
   } catch (_) {
     // A missing map is a missing map; the session itself is already banked.
   }
@@ -1513,7 +1527,11 @@ Future<Map<String, SetHistory>> loadSetHistory() async {
 /// Fold a recorded route into a session: the line, the distance, the climb
 /// and the per-kilometre splits. All of this already sat in `workout_route`
 /// and `getWorkoutRoute`; none of it had ever reached the summary screen.
-ActivityResult _withRoute(ActivityResult r, WorkoutRoute route) {
+ActivityResult _withRoute(
+  ActivityResult r,
+  WorkoutRoute route, {
+  SkiTelemetryData? skiTelemetry,
+}) {
   final pts = route.points;
   final alt = [for (final p in pts) p.alt];
   final haveAlt = alt.every((a) => a != null) && alt.length > 1;
@@ -1535,11 +1553,18 @@ ActivityResult _withRoute(ActivityResult r, WorkoutRoute route) {
   }
   final speeds = [for (final p in pts) p.speed];
   final haveSpeed = speeds.every((s) => s != null && s >= 0);
+  final ski = isSkiSport(r.activity.typeKey)
+      ? analyzeSkiSession(
+          points: pts,
+          hr: route.hr,
+          telemetry: skiTelemetry,
+        )
+      : null;
   return r.copyWith(
     route: _normalise(pts),
     geo: [for (final p in pts) (p.lat, p.lng)],
     routePace: haveSpeed ? _spread([for (final s in speeds) s!]) : null,
-    distanceKm: route.distanceMeters / 1000,
+    distanceKm: ski != null ? ski.totalDistanceM / 1000 : route.distanceMeters / 1000,
     elevationM: haveAlt ? [for (final a in alt) a!] : const [],
     gainM: gain,
     lossM: loss,
@@ -1547,7 +1572,32 @@ ActivityResult _withRoute(ActivityResult r, WorkoutRoute route) {
       for (final s in route.splitsKm)
         KmSplit(s.meters / 1000, s.durationSec, avgHr: s.avgHr?.round()),
     ],
+    ski: ski,
   );
+}
+
+List<Offset> _liveNormalisedRoute(List<RouteVertex>? vertices) {
+  if (vertices == null || vertices.length < 2) return const [];
+  var loLat = vertices.first.pos.latitude, hiLat = loLat;
+  var loLng = vertices.first.pos.longitude, hiLng = loLng;
+  for (final v in vertices) {
+    loLat = math.min(loLat, v.pos.latitude);
+    hiLat = math.max(hiLat, v.pos.latitude);
+    loLng = math.min(loLng, v.pos.longitude);
+    hiLng = math.max(hiLng, v.pos.longitude);
+  }
+  final k = math.cos((loLat + hiLat) / 2 * math.pi / 180).abs().clamp(.01, 1.0);
+  final w = (hiLng - loLng) * k, h = hiLat - loLat;
+  final span = math.max(w, h);
+  if (span <= 0) return const [];
+  final dx = (1 - w / span) / 2, dy = (1 - h / span) / 2;
+  return [
+    for (final v in vertices)
+      Offset(
+        dx + (v.pos.longitude - loLng) * k / span,
+        dy + (hiLat - v.pos.latitude) / span,
+      ),
+  ];
 }
 
 /// Latitude/longitude → the 0…1 box `RouteMap` draws in, origin top-left.
@@ -1748,7 +1798,15 @@ Future<ActivityResult> _detailOf(
   }
   try {
     final route = await repo.getWorkoutRoute(w.id);
-    if (route != null && route.hasPath) out = _withRoute(out, route);
+    if (route != null && route.hasPath) {
+      SkiTelemetryData? skiTelemetry;
+      if (isSkiSport(out.activity.typeKey)) {
+        try {
+          skiTelemetry = SkiTelemetryData.decode(await LocalDb.skiTelemetry(w.id));
+        } catch (_) {}
+      }
+      out = _withRoute(out, route, skiTelemetry: skiTelemetry);
+    }
   } catch (_) {
     /* no route is a normal session */
   }

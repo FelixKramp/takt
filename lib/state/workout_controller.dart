@@ -43,6 +43,10 @@ import '../compute/quiet_level.dart';
 import '../data/day_label.dart';
 import '../data/db.dart';
 import '../data/local_repository.dart';
+// TAKT (Feature 21): Live-Ski-/Snowboard-Koordinator (GPS + Handy-Sensoren).
+import '../takt/ski/ski_controller.dart';
+import '../takt/ski/ski_models.dart' show isSkiSport, kSkiMaxPlausibleSpeedMps;
+import '../gps/route_math.dart' as rmath;
 import '../gps/gps_source.dart';
 import '../gps/route_tracker.dart';
 import '../gps/route_types.dart';
@@ -252,6 +256,13 @@ class WorkoutController {
   // no session is live or the type isn't route-eligible / permission denied.
   RouteTracker? _routeTracker;
   RouteTracker? get routeTracker => _routeTracker;
+
+  // TAKT (Feature 21): Persistente Live-Ski-Bridge (existiert bereits vor
+  // startWorkout, damit ActivityHost beim Frischstart immer Live-Daten erhält).
+  final PersistentSkiBridge _skiBridge = PersistentSkiBridge();
+  TaktSkiController? _skiController;
+  String? _pendingSkiTelemetryJson;
+  LiveSkiBridge get liveSkiBridge => _skiBridge;
   // A hike is a walk that goes somewhere, so it records a route like one.
   // Ski and snowboard are deliberately NOT here despite being outdoors: the
   // route screen's hero numbers are distance and pace, and pace down a
@@ -536,6 +547,8 @@ class WorkoutController {
       rhr: _restingHr(),
     );
     _lastLaPush = DateTime.fromMillisecondsSinceEpoch(0);
+    // TAKT (Feature 21): Bei Ski/Snowboard Handy-Sensoren + Live-Analyse starten.
+    _startSkiControllerIfNeeded(type);
     // GPS route: only for run/ride/walk, and only if the user grants location.
     unawaited(_maybeStartRouteTracking(id, type));
     // A paired heart-rate sensor is armed by a workout and only by a workout —
@@ -635,7 +648,9 @@ class WorkoutController {
     // it: the tracker's last flush can run inside a stop the reset raced, and
     // GPS points with no session row are the worst thing to leave behind.
     final resetGen = ResetGate.generation;
+    final ski = isSkiSport(type);
     final tracker = RouteTracker(
+      maxSpeedMps: ski ? kSkiMaxPlausibleSpeedMps : rmath.kMaxPlausibleSpeedMps,
       sink: (batch) async {
         if (ResetGate.changedSince(resetGen)) {
           throw StateError('data reset in progress');
@@ -646,10 +661,15 @@ class WorkoutController {
         );
       },
       zoneNow: () => _zoneFor(activeWorkout?.currentHr ?? 0),
+      onPoint: ski ? (pt) => _skiController?.onRoutePoint(pt) : null,
     );
     _routeTracker = tracker;
     try {
-      tracker.start(GpsSource.stream());
+      tracker.start(
+        GpsSource.stream(
+          intervalDuration: ski ? const Duration(seconds: 1) : null,
+        ),
+      );
     } catch (_) {
       _routeTracker = null;
       routeLocationIssue = GpsPermissionStatus.error;
@@ -825,6 +845,7 @@ class WorkoutController {
             (_) => _tickWorkout(),
           );
           _log('[workout] resumed a live session still running after restart (id=$id).');
+          _startSkiControllerIfNeeded(activeWorkout!.type);
           // Re-arm GPS for the REST of the session. Without this a resumed
           // workout recorded no further route at all: the timer/calories/strain
           // all came back, the map silently never did, and the athlete only
@@ -945,6 +966,17 @@ class WorkoutController {
       // Android: drop the FGS back to connectedDevice-only now the route ended.
       EdgeTracking.start(location: false);
     }
+    // TAKT (Feature 21): Ski-Sensoren sauber stoppen und retry-sicher vormerken.
+    final skiCtrl = _skiController;
+    _skiController = null;
+    if (skiCtrl != null) {
+      _skiBridge.detach();
+      try {
+        final data = await skiCtrl.stop();
+        if (!data.isEmpty) _pendingSkiTelemetryJson = data.encode();
+      } catch (_) {}
+      skiCtrl.dispose();
+    }
     if (discarded()) return;
     // Release the display unconditionally — not inside the `rt != null` branch.
     // A session that never got a tracker (permission denied) still armed
@@ -1018,6 +1050,11 @@ class WorkoutController {
     // propagates instead of being reported as a finished, saved session.
     try {
       await LocalDb.putSession(sessionRow);
+      final skiJson = _pendingSkiTelemetryJson;
+      if (skiJson != null) {
+        await LocalDb.saveSkiTelemetry(id, skiJson);
+        _pendingSkiTelemetryJson = null;
+      }
       final sensor = _workoutSensor;
       if (sensor != null) await LocalDb.stampSessionSensor(id, sensor);
       // The session is durable — tell the screens that read sessions. Without
@@ -1100,6 +1137,16 @@ class WorkoutController {
         await rt.stop();
       } catch (_) {}
       EdgeTracking.start(location: false);
+    }
+    final skiCtrl = _skiController;
+    _skiController = null;
+    _pendingSkiTelemetryJson = null;
+    _skiBridge.detach();
+    if (skiCtrl != null) {
+      try {
+        await skiCtrl.stop();
+      } catch (_) {}
+      skiCtrl.dispose();
     }
     // AWAITED, like the route tail: an unawaited disarm races the finish screen
     // and the last buffered batch of sensor beats never reaches the database.
@@ -1420,10 +1467,24 @@ class WorkoutController {
     _workoutTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {});
   }
 
+  void _startSkiControllerIfNeeded(String type) {
+    if (!isSkiSport(type)) return;
+    _pendingSkiTelemetryJson = null;
+    _skiBridge.detach();
+    _skiController?.dispose();
+    final ctrl = TaktSkiController();
+    _skiController = ctrl;
+    _skiBridge.attach(ctrl);
+    ctrl.start();
+  }
+
   /// Cancel the tick timer. Nothing else is torn down — see the file header.
   void dispose() {
     _workoutTimer?.cancel();
     _workoutTimer = null;
+    _skiBridge.dispose();
+    _skiController?.dispose();
+    _skiController = null;
     if (strapTailRunning) unawaited(_disarmSensors());
   }
 }

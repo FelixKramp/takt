@@ -63,6 +63,10 @@ import '../../takt/stripe/stripe.dart' show StripeDodge;
 import '../../takt/detail/hr_scrub.dart' show TaktHrScrub;
 import '../../takt/detail/zone_baseline.dart' show ZoneRange, loadZoneNormalRanges;
 import '../../takt/takt_text.dart' show TaktText;
+// TAKT (Feature 21): Ski- & Snowboard-Auswertung.
+import '../../takt/ski/ski_models.dart' show SkiAnalysis, isSkiSport;
+import '../../takt/ski/ski_summary_views.dart'
+    show TaktSkiOverview, TaktSkiRunsTab, buildSkiExtraGraphs, skiHeroOf;
 
 /// The defining visual object of an activity. Everything else supports it.
 ///
@@ -323,6 +327,9 @@ class ActivityResult {
   final double? gainM, lossM;
   final List<KmSplit> splits;
 
+  // TAKT (Feature 21): Ski-/Snowboard-Analyse (Abfahrten, Tempo, Gefälle, Kurven).
+  final SkiAnalysis? ski;
+
   // strength
   final StrengthLog strength;
 
@@ -372,6 +379,7 @@ class ActivityResult {
     this.gainM,
     this.lossM,
     this.splits = const [],
+    this.ski,
     this.strength = StrengthLog.empty,
     this.lapSecs = const [],
     this.poolLengthM,
@@ -407,6 +415,7 @@ class ActivityResult {
     double? gainM,
     double? lossM,
     List<KmSplit>? splits,
+    SkiAnalysis? ski,
     StrengthLog? strength,
   }) =>
       ActivityResult(
@@ -441,6 +450,7 @@ class ActivityResult {
         gainM: gainM ?? this.gainM,
         lossM: lossM ?? this.lossM,
         splits: splits ?? this.splits,
+        ski: ski ?? this.ski,
         strength: strength ?? this.strength,
         lapSecs: lapSecs,
         poolLengthM: poolLengthM,
@@ -629,8 +639,10 @@ List<(String, String)> sessionStats(ActivityResult r, UnitsController? u) {
     case Arch.laps:
       add('Laps', r.lapCount?.toString());
     case Arch.journey:
-      add('Elevation',
-          r.gainM == null ? null : '+${elevationText(r.gainM!, u)}');
+      if (r.ski == null) {
+        add('Elevation',
+            r.gainM == null ? null : '+${elevationText(r.gainM!, u)}');
+      }
     case Arch.interval:
       add('Rounds', r.rounds.isEmpty ? null : '${r.rounds.length}');
     case Arch.flow:
@@ -682,13 +694,21 @@ List<(String, String)> sessionStats(ActivityResult r, UnitsController? u) {
 /// The poster subtracts its hero from its grid for exactly this reason; the
 /// screen the poster is generated from printed '45:12' at 48 pt and then
 /// 'TIME 45:12' as the next card's first row.
-String? _heroStatName(ActivityResult r) => switch (r.arch) {
+String? _heroStatName(ActivityResult r) {
+  // TAKT (Feature 21): Wenn bei Ski/Snowboard mangels Höhe der Hero auf Zeit
+  // zurückfällt, darf Zeit in SessionStats nicht doppelt erscheinen.
+  if (r.ski != null) {
+    final vert = r.ski!.totalVerticalDropM;
+    return (vert == null || vert < 1) ? 'Time' : null;
+  }
+  return switch (r.arch) {
       Arch.route || Arch.journey => r.distanceKm == null ? 'Time' : null,
       // Without a volume the hero falls back to the set COUNT, not the clock.
       Arch.strength => r.strength.volumeKg == null ? 'Sets' : null,
       Arch.laps => r.swimMetres == null ? 'Time' : null,
       Arch.interval || Arch.flow || Arch.match || Arch.basic => 'Time',
     };
+}
 
 /// A finished session's supporting stats, one to a row.
 ///
@@ -1246,10 +1266,14 @@ class _ActivitySummaryState extends State<ActivitySummary> {
                   child: Row(mainAxisSize: MainAxisSize.min, children: [
                     Icon(LucideIcons.upload, size: 16, color: p.ink2),
                     const SizedBox(width: S.x2),
-                    Text(
-                        l?.activitySummaryShareToStrava ?? 'Share to Strava',
-                        style: F.body.copyWith(
-                            color: p.ink2, fontWeight: FontWeight.w600)),
+                    Flexible(
+                      child: Text(
+                          l?.activitySummaryShareToStrava ?? 'Share to Strava',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: F.body.copyWith(
+                              color: p.ink2, fontWeight: FontWeight.w600)),
+                    ),
                   ]),
                 ),
               ),
@@ -1263,7 +1287,11 @@ class _ActivitySummaryState extends State<ActivitySummary> {
                   for (final t in _tabs)
                     switch (t) {
                       'Overview' => l?.activitySummaryTabOverview ?? 'Overview',
-                      'Splits' => l?.activitySummaryTabSplits ?? 'Splits',
+                      'Splits' => (r.ski != null || isSkiSport(a.typeKey))
+                          ? (Localizations.localeOf(c).languageCode == 'de'
+                              ? 'Abfahrten'
+                              : 'Runs')
+                          : (l?.activitySummaryTabSplits ?? 'Splits'),
                       _ => l?.activitySummaryTabGraphs ?? 'Graphs',
                     },
                 ],
@@ -1507,6 +1535,11 @@ class _ActivitySummaryState extends State<ActivitySummary> {
   (String, String, String) _hero() {
     final l = AppLocalizations.of(context);
     final fallback = (hms(r.duration), '', l?.activitySummaryElapsedTime ?? 'Elapsed time');
+    // TAKT (Feature 21): Bei Ski/Snowboard sind Abfahrts-Höhenmeter der Hauptwert.
+    if (r.ski != null) {
+      final de = Localizations.localeOf(context).languageCode == 'de';
+      return skiHeroOf(r.ski!, _u, de) ?? fallback;
+    }
     return switch (arch) {
       Arch.route || Arch.journey => _distance == null
           ? fallback
@@ -1758,6 +1791,10 @@ class _ActivitySummaryState extends State<ActivitySummary> {
         ];
 
       case Arch.journey:
+        // TAKT (Feature 21): Ski-/Snowboard-Übersicht statt generischem Wander-Profil.
+        if (r.ski != null) {
+          return [TaktSkiOverview(ski: r.ski!, route: r.route)];
+        }
         if (r.elevationM.length < 2) {
           return [
             StatusCard(
@@ -2183,6 +2220,22 @@ class _ActivitySummaryState extends State<ActivitySummary> {
     final l = AppLocalizations.of(c);
     switch (arch) {
       case Arch.route || Arch.journey:
+        // TAKT (Feature 21): Einzelne Ski-Abfahrten statt 1-km-Lauf-Splits.
+        if (r.ski != null) {
+          return [TaktSkiRunsTab(ski: r.ski!)];
+        }
+        if (isSkiSport(a.typeKey)) {
+          final de = Localizations.localeOf(c).languageCode == 'de';
+          return [
+            StatusCard(
+              de ? 'Keine Abfahrten aufgezeichnet' : 'No runs recorded',
+              de
+                  ? 'Für Abfahrten braucht es eine GPS-Aufzeichnung mit Höhendaten.'
+                  : 'Run detection needs a GPS recording with altitude data.',
+              icon: LucideIcons.mountainSnow,
+            ),
+          ];
+        }
         if (r.splits.isEmpty) {
           return [
             StatusCard(
@@ -2475,12 +2528,19 @@ class _ActivitySummaryState extends State<ActivitySummary> {
   // ─────────────────── GRAPHS ───────────────────
   List<Widget> _graphs(BuildContext c, P p) {
     final l = AppLocalizations.of(c);
+    final skiExtras = r.ski == null
+        ? const <Widget>[]
+        : buildSkiExtraGraphs(c, r.ski!, hms(r.duration));
+    final skiElev = r.ski == null
+        ? const <double>[]
+        : [for (final pt in r.ski!.profile) ?pt.altM];
+    final elevData = r.elevationM.length > 1 ? r.elevationM : skiElev;
     final series = <(String, String, Color, List<double?>)>[
       if (r.hr.length > 1) ('Heart rate', 'bpm', C.red, r.hr),
-      if (r.elevationM.length > 1)
-        ('Elevation', _elevUnit, C.teal, _elevSeries(r.elevationM)),
+      if (elevData.length > 1)
+        ('Elevation', _elevUnit, C.teal, _elevSeries(elevData)),
     ];
-    if (series.isEmpty) {
+    if (series.isEmpty && skiExtras.isEmpty) {
       // Same distinction the overview draws: a session with one minute in it
       // is too short to plot, which is not the band's fault and not fixable
       // from the sources list.
@@ -2516,6 +2576,7 @@ class _ActivitySummaryState extends State<ActivitySummary> {
       ];
     }
     return [
+      ...skiExtras,
       for (final g in series)
         Padding(
           padding: const EdgeInsets.only(bottom: S.x3),

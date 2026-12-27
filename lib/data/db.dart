@@ -312,6 +312,7 @@ class LocalDb {
     'imported_workout',
     'workout_route',
     'workout_split',
+    'takt_ski_telemetry',
     // The only copy of what a paired sensor measured during a session.
     'external_hr',
     'imported_measurement',
@@ -1527,6 +1528,8 @@ class LocalDb {
     await _createTaktRepTemplates(db);
     // TAKT (Feature 18): Lokale Gym-Trainingspläne.
     await _createTaktWorkoutPlans(db);
+    // TAKT (Feature 21): Lokale Ski-/Snowboard-Sensor-Telemetrie.
+    await _createTaktSkiTelemetry(db);
     await _createAlarmSchedule(db);
     // CREATE TABLE IF NOT EXISTS on the every-open repair path, no schema
     // version bump needed — additive, no backfill (see _createImportedWorkout
@@ -5806,6 +5809,8 @@ class LocalDb {
     await _createTaktRepTemplates(db);
     // TAKT (Feature 18): Lokale Gym-Trainingspläne.
     await _createTaktWorkoutPlans(db);
+    // TAKT (Feature 21): Lokale Ski-/Snowboard-Sensor-Telemetrie.
+    await _createTaktSkiTelemetry(db);
   }
 
   /// TAKT (Feature 18): Gespeicherte Gym-/Krafttrainingspläne (lokal & Claude-Import).
@@ -11669,6 +11674,7 @@ class LocalDb {
           'workout_split',
           'strength_set',
           'session_sensor',
+          'takt_ski_telemetry',
         ]) {
           deleted += await txn.rawDelete(
             'DELETE FROM $child WHERE session_id IN '
@@ -12043,6 +12049,7 @@ class LocalDb {
       'observation',
       'workout_route',
       'workout_split',
+      'takt_ski_telemetry',
       // The user's sleep corrections. These are the ONLY copy of them — the
       // detector's output is deliberately not baked in, so a restore that
       // skipped these would silently reinstate every nap the user had deleted
@@ -13390,6 +13397,7 @@ class LocalDb {
       'live_coverage',
       'workout_route',
       'workout_split',
+      'takt_ski_telemetry',
       'notif_fired',
       'metric_series_version',
       'metric_method',
@@ -15305,6 +15313,49 @@ class LocalDb {
     // and "best" on the strength screen (recentSetsFor reads strength_set with
     // no session-existence filter) and kept exporting under a dead session_id.
     await db.delete('strength_set', where: 'session_id = ?', whereArgs: [id]);
+    // TAKT (Feature 21): Ski-Telemetrie der gelöschten Session mit entfernen.
+    await db.delete('takt_ski_telemetry', where: 'session_id = ?', whereArgs: [id]);
+  }
+
+  /// TAKT (Feature 21): Lokale Handy-Sensor-Telemetrie (Schwünge, G-Kräfte,
+  /// Barometer, Sprünge) pro Ski-/Snowboard-Session.
+  static Future<void> _createTaktSkiTelemetry(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS takt_ski_telemetry (
+        session_id TEXT PRIMARY KEY,
+        payload_json TEXT NOT NULL,
+        updated_ts INTEGER NOT NULL
+      )
+    ''');
+  }
+
+  static Future<void> saveSkiTelemetry(
+    String sessionId,
+    String payloadJson,
+  ) async {
+    final db = await instance;
+    await db.insert(
+      'takt_ski_telemetry',
+      {
+        'session_id': sessionId,
+        'payload_json': payloadJson,
+        'updated_ts': DateTime.now().millisecondsSinceEpoch,
+      },
+      conflictAlgorithm: ConflictAlgorithm.replace,
+    );
+  }
+
+  static Future<String?> skiTelemetry(String sessionId) async {
+    final db = await instance;
+    final rows = await db.query(
+      'takt_ski_telemetry',
+      columns: ['payload_json'],
+      where: 'session_id = ?',
+      whereArgs: [sessionId],
+      limit: 1,
+    );
+    if (rows.isEmpty) return null;
+    return rows.first['payload_json'] as String?;
   }
 
   // ── workout GPS routes (run/ride/walk) I/O ─────────────────────────────────

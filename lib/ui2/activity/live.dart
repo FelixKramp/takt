@@ -41,6 +41,11 @@ import '../../takt/reps/rep_live_card.dart' show TaktRepLiveCard;
 // TAKT (Feature 18): Gespeicherte Gym-Trainingspläne im Live-Krafttraining.
 import '../../takt/plans/plan_live_bar.dart' show TaktPlanLiveBar;
 import '../../takt/plans/plan_models.dart' show PlanExercise, TaktWorkoutPlan;
+// TAKT (Feature 21): Live-Ski-/Snowboard-Cockpit + Takt-Haut erhalten.
+import '../../takt/look.dart' show TaktLook;
+import '../../takt/ski/ski_controller.dart' show LiveSkiBridge;
+import '../../takt/ski/ski_live_view.dart' show TaktSkiLiveBody;
+import '../../takt/ski/ski_models.dart' show isSkiSport;
 import '../screens/home_screen.dart' show unitsOf;
 import '../charts.dart';
 import '../grammar.dart';
@@ -197,6 +202,9 @@ class ActivityHost {
   /// TAKT (Feature 17): Optional live rep-counter bridge for strength workouts.
   final LiveRepBridge? reps;
 
+  /// TAKT (Feature 21): Optional live ski/snowboard bridge (GPS + phone sensors).
+  final LiveSkiBridge? ski;
+
   const ActivityHost({
     this.feed,
     this.onStart,
@@ -205,6 +213,7 @@ class ActivityHost {
     this.history = const {},
     this.bandConnected = false,
     this.reps,
+    this.ski,
   });
 
   /// No app behind the screens: they still render, nothing is persisted.
@@ -410,6 +419,17 @@ Widget liveFor(
   final feed = host.feed;
   final history = host.history;
   final onFinish = host.onFinish;
+  // TAKT (Feature 21): Ski & Snowboard öffnen das Live-Ski-Cockpit statt Lauf-Pace.
+  if (isSkiSport(a.typeKey)) {
+    return LiveSki(
+      a,
+      feed: feed,
+      ski: host.ski,
+      weightKg: weightKg,
+      private: p,
+      onFinish: onFinish,
+    );
+  }
   return switch (archOf(a)) {
     Arch.strength => LiveStrength(a,
         feed: feed,
@@ -562,16 +582,20 @@ class LiveShellState extends State<LiveShell> {
     // Everything under the summary belongs to setting this session up —
     // picker, setup, the live screen itself. Back from a summary used to land
     // on "choose an activity", immediately after finishing one.
+    final takt = TaktLook.peek(context);
     Navigator.of(context).pushAndRemoveUntil(
       MaterialPageRoute<void>(
         // `justFinished` — TS-09's prompt is asked here and only here. On a
         // failed write `result` is the draft, which carries no session id, so
         // the prompt does not appear over a session that is not in the
         // database.
-        builder: (_) => ActivitySummary(result,
-            weightKg: widget.weightKg,
-            onRetrySave: retrySave,
-            justFinished: true),
+        builder: (_) {
+          final s = ActivitySummary(result,
+              weightKg: widget.weightKg,
+              onRetrySave: retrySave,
+              justFinished: true);
+          return takt ? TaktLook(child: s) : s;
+        },
       ),
       (r) => r.isFirst,
     );
@@ -1066,6 +1090,52 @@ ActivityResult _baseResult(
       poses: poses,
       gameScore: gameScore,
     );
+
+// ══════════════ SKI & SNOWBOARD (TAKT Feature 21) ══════════════
+
+class LiveSki extends StatelessWidget {
+  final Activity a;
+  final LiveFeedSource? feed;
+  final LiveSkiBridge? ski;
+  final double? weightKg;
+  final bool private;
+  final SessionFinish? onFinish;
+
+  const LiveSki(
+    this.a, {
+    super.key,
+    this.feed,
+    this.ski,
+    this.weightKg,
+    this.private = false,
+    this.onFinish,
+  });
+
+  @override
+  Widget build(BuildContext c) {
+    return LiveShell(
+      a,
+      private: private,
+      weightKg: weightKg,
+      onFinish: onFinish,
+      onPauseChanged: (paused) => ski?.setPaused(paused),
+      result: (elapsed) => _baseResult(
+        a,
+        feed?.call() ?? LiveFeed.none,
+        weightKg,
+        elapsed,
+        private,
+      ),
+      body: (ctx, elapsed) => TaktSkiLiveBody(
+        activity: a,
+        feed: feed?.call() ?? LiveFeed.none,
+        bridge: ski,
+        elapsed: elapsed,
+        private: private,
+      ),
+    );
+  }
+}
 
 // ══════════════ MEASURED — route, journey, power, basic ══════════════
 

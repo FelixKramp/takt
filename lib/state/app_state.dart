@@ -55,6 +55,8 @@ import '../ble/ble_state.dart'
 import '../takt/reps/rep_bridge.dart' show LiveRepBridge;
 import '../takt/reps/rep_controller.dart' show TaktRepController;
 import '../takt/reps/rep_template.dart' show RepMotionTemplate;
+// TAKT (Feature 21): Ski-/Snowboard-Live-Bridge.
+import '../takt/ski/ski_controller.dart' show LiveSkiBridge;
 import '../ble/ios_ble_restore.dart';
 import '../ble/scale_presence.dart' show ScalePresenceWatcher;
 import '../ble/session_link.dart' show SessionLink;
@@ -6008,6 +6010,9 @@ class AppState extends ChangeNotifier {
       _workoutController.activeWorkout = value;
 
   RouteTracker? get routeTracker => _workoutController.routeTracker;
+
+  /// TAKT (Feature 21): Persistente Live-Ski-Bridge (immer verfügbar, aktiv bei Ski/Snowboard).
+  LiveSkiBridge get liveSkiBridge => _workoutController.liveSkiBridge;
 
   GpsPermissionStatus? get routeLocationIssue =>
       _workoutController.routeLocationIssue;

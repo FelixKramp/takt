@@ -72,12 +72,16 @@ class GpsSource {
 
   /// A stream of GPS fixes suited to activity tracking (~5 m between fixes,
   /// best navigation accuracy), mapped to [GpsSample].
-  static Stream<GpsSample> stream() {
-    return Geolocator.getPositionStream(locationSettings: _settings())
-        .map(_toSample);
+  /// TAKT (Feature 21): [intervalDuration] lets ski/snowboard sessions request
+  /// 1 s updates on Android (AndroidSettings defaults to 5 s, which aliases
+  /// ski runs and top speeds).
+  static Stream<GpsSample> stream({Duration? intervalDuration}) {
+    return Geolocator.getPositionStream(
+      locationSettings: _settings(intervalDuration: intervalDuration),
+    ).map(_toSample);
   }
 
-  static LocationSettings _settings() {
+  static LocationSettings _settings({Duration? intervalDuration}) {
     const distanceFilter = 5; // metres
     const accuracy = LocationAccuracy.bestForNavigation;
     if (Platform.isAndroid) {
@@ -89,6 +93,7 @@ class GpsSource {
       return AndroidSettings(
         accuracy: accuracy,
         distanceFilter: distanceFilter,
+        intervalDuration: intervalDuration,
       );
     }
     if (Platform.isIOS) {

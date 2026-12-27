@@ -50,6 +50,7 @@ Während des Builds ist die Spec eingefroren: Abweichung → stoppen und Felix f
 | 18 | Gym-Trainingspläne & Batterie-Startwert-Verlauf | build | — |
 | 19 | Wochenüberblick im Körperalter-Screen (Faktoren-Radar & Vier Wochen) | geprüft | `docs/features/19-wochenueberblick/` |
 | 20 | Live-Puls für den Startbildschirm „Pult“ | build | `docs/features/20-live-puls-launcher/` |
+| 21 | Ski- & Snowboard-Tracking: Abfahrt/Lift-Erkennung, Tempo, Gefälle, Kurvendynamik | geprüft | `docs/features/21-ski-tracking/` |
 
 ## Konventionen
 - Neuer Code liegt unter `lib/takt/`, Upstream-Dateien nur punktuell ändern, damit `git merge upstream/main` sauber bleibt.

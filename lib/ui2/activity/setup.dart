@@ -21,6 +21,9 @@ import '../../l10n/app_localizations.dart';
 // TAKT (Feature 18): Gym-Trainingspläne im Krafttraining-Setup.
 import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
 import '../../takt/plans/plan_setup_section.dart' show TaktPlanSetupSection;
+// TAKT (Feature 21): Ski-/Snowboard-Hinweis im Setup + Takt-Haut weiterreichen.
+import '../../takt/look.dart' show TaktLook;
+import '../../takt/ski/ski_models.dart' show isSkiSport;
 import '../grammar.dart';
 import '../theme.dart';
 import 'catalogue.dart';
@@ -101,19 +104,23 @@ class _ActivitySetupState extends State<ActivitySetup> {
         LiveDraft.current?.put('takt_plan', activePlan.toDbRow());
       }
     }
+    final takt = TaktLook.peek(context);
     await Navigator.of(context).pushReplacement(MaterialPageRoute(
       // Passed straight through too, not just via the draft above: a caller
       // with no `host.onStart` (the design gallery preview) skips the draft
       // entirely, and without this the interval picked here would be
       // silently discarded in favour of 45/30/8.
-      builder: (_) => liveFor(widget.a,
-          private: private,
-          weightKg: widget.weightKg,
-          host: widget.host,
-          intervalWorkSec: interval ? _workSec : null,
-          intervalRestSec: interval ? _restSec : null,
-          intervalRounds: interval ? _rounds : null,
-          workoutPlan: activePlan),
+      builder: (_) {
+        final next = liveFor(widget.a,
+            private: private,
+            weightKg: widget.weightKg,
+            host: widget.host,
+            intervalWorkSec: interval ? _workSec : null,
+            intervalRestSec: interval ? _restSec : null,
+            intervalRounds: interval ? _rounds : null,
+            workoutPlan: activePlan);
+        return takt ? TaktLook(child: next) : next;
+      },
     ));
   }
 
@@ -124,9 +131,13 @@ class _ActivitySetupState extends State<ActivitySetup> {
     final d = LiveDraft.current;
     final a = d == null ? null : activityByName(d.activityKey);
     if (a == null) return;
+    final takt = TaktLook.peek(context);
     Navigator.of(context).pushReplacement(MaterialPageRoute(
-      builder: (_) => liveFor(a,
-          private: d!.private, weightKg: d.weightKg, host: widget.host),
+      builder: (_) {
+        final next = liveFor(a,
+            private: d!.private, weightKg: d.weightKg, host: widget.host);
+        return takt ? TaktLook(child: next) : next;
+      },
     ));
   }
 
@@ -187,6 +198,20 @@ class _ActivitySetupState extends State<ActivitySetup> {
                               'Recorded if location is available, and kept '
                                   'on this phone',
                           null),
+                      Divider(color: p.line, height: 1),
+                    ],
+                    if (isSkiSport(a.typeKey)) ...[
+                      _row(
+                        p,
+                        LucideIcons.compass,
+                        Localizations.localeOf(c).languageCode == 'de'
+                            ? 'Ski-Tracking'
+                            : 'Ski tracking',
+                        Localizations.localeOf(c).languageCode == 'de'
+                            ? 'Erkennt Abfahrten & Lifte, Tempo, Höhenmeter und Kurven lokal über GPS & Handy-Sensoren'
+                            : 'Detects runs & lifts, speed, vertical drop and turns locally via GPS & phone sensors',
+                        null,
+                      ),
                       Divider(color: p.line, height: 1),
                     ],
                     _row(
