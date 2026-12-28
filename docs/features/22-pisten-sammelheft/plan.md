@@ -1,6 +1,6 @@
 # Plan: Pisten-Sammelheft
 
-Fortschritt: 8/9 Aufgaben · nächste: 9
+Fortschritt: 9/9 Aufgaben · fertig gebaut, unabhängig geprüft
 
 | Anforderung | Aufgaben |
 |---|---|
@@ -23,6 +23,6 @@ Fortschritt: 8/9 Aufgaben · nächste: 9
 - [x] **6** – Sammelheft-Screen, Suche, Detail · erfüllt A1, A4–A6, A8, A9 · nach 4 und 5 · Dateien: `booklet_screen.dart`, `booklet_widgets.dart` · Test: `ski_booklet_ui_test.dart`
 - [x] **7** – Einstiege in Setup und Ski-Zusammenfassung, Abgleich nach dem Beenden · erfüllt A7, A8, A9 · nach 6 · Dateien: `booklet_entry.dart`, `setup.dart`, `summary.dart`, `workout_controller.dart` · Test: `ski_booklet_entry_test.dart`
 - [x] **8** – Gegenprobe mit echten Kartendaten (simulierte Abfahrten), Bildschirmfotos, Emulator · A1–A9 · nach 7 · Emulator: Suche und Laden live, zwei Skitage rückwirkend, Live-Fahrt samt neuer Bestzeit im Flugmodus
-- [ ] **9** – Unabhängige Prüfung, Doku, Version · nach 8
+- [x] **9** – Unabhängige Prüfung, Doku, Version · nach 8 · drei Runden, zuletzt **bestanden** (`pruefung.md`), offen und mittel: G1
 
 `∥` = parallel baubar.

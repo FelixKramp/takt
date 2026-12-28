@@ -29,6 +29,7 @@
 - **Kartenschnipsel** unter 150 m gehen in der angrenzenden Piste mit gleicher Nummer oder gleichem Namen auf.
 - **Ausblenden (A4)** gilt für Fahrten bis zu diesem Moment. Eine spätere echte Fahrt zählt wieder.
 - Unter 25 Höhenmetern gibt es weder Abfahrt noch Liftfahrt, solche Pisten lassen sich nur von Hand abhaken. An Übungshängen knapp darüber (bis etwa 30 Höhenmeter) können mehrere Runden als eine Fahrt zählen.
+- **Ohne Barometer** (nur GPS-Höhe, auch Skitage von vor Feature 21) kann eine lange Rast mitten auf der Piste die Fahrt teilen, wenn die GPS-Höhe im Stand um rund 25 m schwankt. Dann fehlen Haken und Zeit dieser einen Fahrt (Befund G1 in `pruefung.md`, simuliert, nicht an echten Skitagen gemessen).
 
 ## Persistenz (additiv in `lib/data/db.dart`, ohne Schema-Version-Bump)
 Drei additive Tabellen in `_repairOpenSchema`, `_createUserTables`, `_salvageTables`, `_restoreTables` und `wipeAll`:

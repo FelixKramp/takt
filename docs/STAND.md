@@ -3,26 +3,24 @@
 Übergabe zwischen Agenten (Claude Code, Antigravity). Beschreibt nur den
 **aktuellen** Stand (höchstens ~30 Zeilen, öffentlich — nichts Privates).
 
-**Aktualisiert:** 2026-12-27 · **Letzter Commit:** lokal `main` (Build 61, unpushed; Basis `origin/main` `10fd0968`) · **Version:** 0.5.1+61
+**Aktualisiert:** 2026-12-29 · **Letzter Commit:** `main` = `origin/main` (Build 62) · **Version:** 0.5.1+62
 
 ## Zuletzt dazugekommen
-- 27.12. (Antigravity, Build 61): **Feature 21 – Ski- & Snowboard-Tracking** (`lib/takt/ski/`, `TaktSkiSensors.kt`, additive Tabelle `takt_ski_telemetry`):
-  - Eigenes Live-Ski-Cockpit (Tempo > 90 km/h via `maxSpeedMps: 45`, 1-Hz-Android-GPS, Abfahrt/Lift/Pause-Erkennung, Live-Pistenkarte) und Takt-Pult-Zusammenfassung (Übersicht, Abfahrten, Grafiken).
-  - GPS + Barometer + orientierungsunabhängige Handy-IMU: Höhenmeter, Gefälle (Blau/Rot/Schwarz), Kurvendynamik (Links/Rechts-Symmetrie, Kurvenradius, Schräglage, G-Kraft, Sprünge/Airtime), ehrliche Absenz-Zustände.
-  - Geprüft: `flutter analyze` 0 Fehler, Ski-/Regressions-Tests grün (`TZ=Asia/Tokyo`), Debug-APK im Android-Emulator (Live-Route + Summary + Abfahrten) verifiziert, unabhängiger Prüfer **BESTANDEN** (`docs/features/21-ski-tracking/pruefung.md`).
-- 23.12. (Claude, Build 60): **Feature 20 – Live-Puls für den Startbildschirm „Pult“** (`TaktPulse.kt`, `lib/takt/pult_pulse.dart`), im Emulator geprüft.
-- 21.12. (Antigravity, Build 59): **Regelmäßigkeit im Schlaf-Tab über 7 und 28 Tage** (50/50-Schnitt, **BESTANDEN**).
-- 16.12. (Claude, Build 58): **Morgen ohne Batterie nach Abendsport behoben**.
-- 15.12. (Antigravity, Build 57): **Feature 19 – Wochenüberblick im Körperalter-Screen** (**BESTANDEN**).
-
-## Auf dem Gerät geprüft
-- 14.12.: HR-only-SRI & automatische Effizienz-Ausblendung (Builds 55–56) sowie 24h-Praxistest `0x2A37` auf WHOOP 5.0 (fw 50.43) verifiziert.
+- 29.12. (Claude, Build 62): **Feature 22 – Pisten-Sammelheft** (`lib/takt/ski/booklet/`, drei additive Tabellen `takt_ski_resorts`, `takt_ski_checkins`, `takt_ski_booklet_overrides`, Kartendaten von OpenStreetMap, danach offline):
+  - Pisten und Lifte je Skigebiet werden aus der GPS-Spur abgehakt, auch rückwirkend; Bestzeit pro Piste; Saison und „Alle Zeiten“; Karte; Haken von Hand korrigierbar. Einstieg im Ski-Startscreen und in der Ski-Zusammenfassung.
+  - Regeln: Piste ab 75 % vom Hauptweg, Lift ab 60 %. Fahrten werden an den Wendepunkten der Höhe getrennt (`piste_matcher.dart`).
+  - Geprüft: `flutter analyze` 0, Takt-Suite grün, zwei echte Skigebiete simuliert, Emulator, unabhängiger Prüfer **BESTANDEN** (dritte Runde, `docs/features/22-pisten-sammelheft/pruefung.md`).
+- 27.12. (Antigravity, Build 61): **Feature 21 – Ski- & Snowboard-Tracking** (**BESTANDEN**).
+- 23.12. (Claude, Build 60): **Feature 20 – Live-Puls für den Startbildschirm „Pult“**.
+- 21.12. (Antigravity, Build 59): **Regelmäßigkeit im Schlaf-Tab über 7 und 28 Tage** (**BESTANDEN**).
 
 ## Entscheidungen & Grenzen (50.43 ohne Abo)
 - Kein Umgehen von WHOOP-Zertifikaten, kein Firmware-Downgrade; offener Standarddienst `0x180D/0x2A37` + `0x180F` + Handy-Schrittzähler.
-- Bekannt: `test/takt/today_screen_test.dart` (`A8: Abgeschlossenes Training wird gespeichert`) hängt aktuell / läuft in Timeout; übrige Takt-Tests grün (`TZ=Asia/Tokyo` umgeht Mitternachts-Randfälle).
+- Schon vor Feature 22 rot: `app_state_sync_dispose` (1), `health_workout_export_delete_gate` (1), `reset_quiesces_ingest` (3), `settings_report_l10n` (4), `ui2_tokens` (1). `test/takt/today_screen_test.dart` hängt.
 
 ## Offen
-- Build 61 am echten Gerät prüfen (Ski-Tracking draußen / Piste, Live-Puls in Pult mit echtem Band, 7-/28-Tage-Regelmäßigkeit, Nacht nach Abendsport, Feature 19); Pushen nach `origin/main` erst nach Freigabe.
+- Feature 22, Befund **G1** (mittel): Ohne Barometer kann eine lange Rast mitten auf der Piste Haken und Zeit dieser Fahrt kosten. Dazu fehlt ein Test mit schwankender Höhe im Stand.
+- Feature 22 auf einer echten Piste prüfen (bisher nur simuliert und im Emulator).
+- Build 61 am echten Gerät: Ski-Tracking draußen, Live-Puls in Pult mit Band, 7-/28-Tage-Regelmäßigkeit, Feature 19.
 - Ohne Verbindung zum Handy fehlt der Puls im Basis-Modus dauerhaft (Band liefert nichts nach), betrifft vor allem Training.
 - Mac-App (vorgeschlagen, Bau noch nicht freigegeben); Benachrichtigungstexte in `l10n`; iOS-Simulator-Build.
