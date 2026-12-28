@@ -384,7 +384,9 @@ class BookletCheckin {
   SkiSeason get season => SkiSeason.ofMs(tsMs);
 }
 
-enum OverrideState { checked, dismissed }
+/// [dismissed] blendet erkannte Fahrten aus, [removed] ist nur ein Merker:
+/// Hier stand ein Handhaken, der über „Alle Zeiten" entfernt wurde.
+enum OverrideState { checked, dismissed, removed }
 
 /// Handkorrektur für eine Piste oder einen Lift in einer Saison (A4).
 class BookletOverride {

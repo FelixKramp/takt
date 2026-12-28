@@ -19,22 +19,22 @@
 | `booklet_text.dart` | Texte (de/en) und Formate. |
 
 ### So wird abgeglichen
-- **Abfahrt = Lift bis Lift.** Pausen auf der Piste teilen eine Fahrt nicht, damit Stehenbleiben mitzählt (A9).
+- **Berg- und Abfahrten** trennt allein die Höhe: Ein neuer Abschnitt beginnt, wenn es 25 Höhenmeter in die andere Richtung geht. Rasten, ein stehender Lift oder ein kurzer Gegenanstieg teilen nichts, egal wo sie liegen. An den Umkehrpunkten überlappen die Abschnitte um 10 Höhenmeter.
 - **Abdeckung** misst Fortschritt entlang der Linie in 15-m-Stücken: 75 % bei Pisten, 60 % bei Liften. Kreuzen oder im Lift darüberfahren deckt nichts ab.
-- **Hauptweg** ist der längste Weg von oben nach unten (kleine Kartenlücken überbrückt). Gezählt werden die Meter auf dem besten durchgehenden Weg, also auch auf einer Variante, geteilt durch die Länge des Hauptwegs. Eine kurze Abzweigung allein reicht so nicht.
-- **Bergfahrt = Abfahrt bis Abfahrt.** Hält der Lift an, zerfällt die Aufzeichnung in Stücke; geprüft wird der ganze Abschnitt. In der Gondel dürfen GPS-Punkte bis zu 3 Minuten fehlen.
+- **Hauptweg** ist der längste Weg von oben nach unten (kleine Kartenlücken überbrückt). Gezählt werden alle auf der Piste gefahrenen Meter, also auch die auf einer Variante, geteilt durch die Länge des Hauptwegs. Jeder Schritt zählt nur für das nächstgelegene Teilstück, parallele Linien also nicht doppelt. Eine kurze Abzweigung allein reicht so nicht.
+- **Uhrzeit** einer Fahrt ist der Moment, in dem es wirklich losgeht, nicht der Beginn der Rast davor. In der Gondel dürfen GPS-Punkte bis zu 3 Minuten oder 600 m fehlen.
 - **Falsch herum gezeichnete Pisten** zählen nur, wenn die Spur dabei wirklich fällt (mindestens 5 m und 4 % des Wegs).
 - **Lücken** über 60 s zählen auf Pisten nicht als gefahren. Für die Zeit gilt die engere Regel der Spec (> 10 s und > 60 m).
 - **Pausen des Nutzers** speichert die Ski-Telemetrie mit (`pausesMs`), das GPS läuft in der Pause weiter.
 - **Kartenschnipsel** unter 150 m gehen in der angrenzenden Piste mit gleicher Nummer oder gleichem Namen auf.
 - **Ausblenden (A4)** gilt für Fahrten bis zu diesem Moment. Eine spätere echte Fahrt zählt wieder.
-- Abfahrten unter 25 Höhenmetern erkennt Feature 21 nicht, sehr kurze Pisten lassen sich deshalb nur von Hand abhaken. An Übungshängen knapp darüber (bis etwa 30 Höhenmeter) können mehrere Runden als eine Fahrt zählen.
+- Unter 25 Höhenmetern gibt es weder Abfahrt noch Liftfahrt, solche Pisten lassen sich nur von Hand abhaken. An Übungshängen knapp darüber (bis etwa 30 Höhenmeter) können mehrere Runden als eine Fahrt zählen.
 
 ## Persistenz (additiv in `lib/data/db.dart`, ohne Schema-Version-Bump)
 Drei additive Tabellen in `_repairOpenSchema`, `_createUserTables`, `_salvageTables`, `_restoreTables` und `wipeAll`:
 1. `takt_ski_resorts (id TEXT PRIMARY KEY, name TEXT NOT NULL, bbox_json TEXT NOT NULL, payload_json TEXT NOT NULL, updated_ts INTEGER NOT NULL)` — speichert Pisten & Lifte inkl. komprimierter Geometrie komplett offline (~35 KB für 86 Pisten).
 2. `takt_ski_checkins (resort_id TEXT NOT NULL, item_kind TEXT NOT NULL, item_id TEXT NOT NULL, session_id TEXT NOT NULL, run_index INTEGER NOT NULL, ts_ms INTEGER NOT NULL, max_speed_mps REAL, duration_ms INTEGER, PRIMARY KEY (resort_id, item_kind, item_id, session_id, run_index))` — automatische GPS-Treffer; die Saison folgt aus `ts_ms`; kaskadiert beim Löschen einer Session (`deleteSession`, `deleteDays`) und beim Löschen eines Gebiets.
-3. `takt_ski_booklet_overrides (resort_id TEXT NOT NULL, item_kind TEXT NOT NULL, item_id TEXT NOT NULL, season TEXT NOT NULL, state TEXT NOT NULL, updated_ts INTEGER NOT NULL, PRIMARY KEY (resort_id, item_kind, item_id, season))` — `state IN ('checked', 'dismissed')` für manuelles Abhaken oder Ausblenden eines Fehl-Treffers.
+3. `takt_ski_booklet_overrides (resort_id TEXT NOT NULL, item_kind TEXT NOT NULL, item_id TEXT NOT NULL, season TEXT NOT NULL, state TEXT NOT NULL, updated_ts INTEGER NOT NULL, PRIMARY KEY (resort_id, item_kind, item_id, season))` — `state IN ('checked', 'dismissed', 'removed')`: von Hand abgehakt, erkannte Fahrten ausgeblendet, oder Merker für einen über „Alle Zeiten“ entfernten Handhaken (eine Stunde lang rückholbar).
 
 Beim Wiederherstellen gewinnen der neuere Kartenstand und die neuere Handkorrektur; Treffer eines Skitags kommen nur als Ganzes zurück.
 
@@ -48,6 +48,7 @@ Nach einer Gebiets-Aktualisierung werden die Treffer Skitag für Skitag aus `wor
 |---|---|---|
 | Pisten im Heft | 86 | 31 |
 | erkannt (ab 130 m Länge) | 76 von 76 | 29 von 29 |
+| davon ab 222 m mit 90 s Halt kurz nach dem Start, in der Mitte oder kurz vor dem Ziel | 72 von 72 | 26 von 26 |
 | fälschlich zusätzlich | 3 (kurze Nachbarstücke) | 0 |
 | Messstrecke vorhanden | 70 von 73 Pisten ab 222 m | 26 von 28 |
 | Zeit gemessen, mittlere Abweichung | 66 von 70, 0,0 s | 25 von 26, 0,1 s |

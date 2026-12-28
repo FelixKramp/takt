@@ -227,6 +227,35 @@ void main() {
     expect((await at(const SkiSeason(2026))).done, isFalse);
   });
 
+  test('A4: ein über „Alle Zeiten“ entfernter Handhaken blendet nichts aus',
+      () async {
+    final r = _resort(), p = r.pistes.single;
+    await BookletStore.install(r);
+    const s26 = SkiSeason(2026);
+    // Vormittags gefahren, mittags von Hand abgehakt und wieder entfernt, erst
+    // danach wird der Skitag beendet.
+    final noon = DateTime(2026, 12, 26, 13);
+    await BookletStore.toggle(r, p, s26, now: noon);
+    await BookletStore.toggle(r, p, null, now: noon);
+    await _session('s1', DateTime(2026, 12, 26, 10));
+    await BookletStore.matchSession('s1');
+    final at = (await BookletStore.progress(r, season: s26)).of(p);
+    expect((at.rides.length, at.hiddenRides), (1, 0));
+  });
+
+  test('A4: „Alle Zeiten“ hakt sonst in der aktuellen Saison ab', () async {
+    final r = _resort(), p = r.pistes.single;
+    await BookletStore.install(r);
+    const s24 = SkiSeason(2024), s26 = SkiSeason(2026);
+    // Vor Wochen entfernt: Das ist kein Rückgängig mehr.
+    await BookletStore.toggle(r, p, s24, now: DateTime(2026, 11, 1));
+    await BookletStore.toggle(r, p, null, now: DateTime(2026, 11, 1));
+    await BookletStore.toggle(r, p, null, now: DateTime(2026, 12, 28));
+    Future<bool> done(SkiSeason s) async =>
+        (await BookletStore.progress(r, season: s)).of(p).done;
+    expect((await done(s24), await done(s26)), (false, true));
+  });
+
   test('A3: Abgleich läuft auch im Hintergrund-Isolate', () async {
     bookletIsolates = true;
     addTearDown(() => bookletIsolates = false);

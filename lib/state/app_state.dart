@@ -802,6 +802,9 @@ class AppState extends ChangeNotifier {
       await LocalDb.refitAllLiveStepGains();
     } finally {
       invalidateLiveStepCalibration();
+      // TAKT (Feature 22): Das Backup kann zu einem anderen Kartenstand
+      // gehören, auch wenn der Import nur zur Hälfte durchlief.
+      unawaited(BookletStore.matchAll().catchError((Object _) {}));
     }
     // An import can MERGE calibration rows (`live_step_calibration`) in from the
     // backup without this process knowing, and the cached fit is the only thing
@@ -818,8 +821,6 @@ class AppState extends ChangeNotifier {
         'a format this build cannot read; not imported',
       );
     }
-    // TAKT (Feature 22): Das Backup kann zu einem anderen Kartenstand gehören.
-    unawaited(BookletStore.matchAll().catchError((Object _) {}));
     // Imported rows include derived day_result/metric_series → refresh rollups.
     try {
       await refreshActivityReviews();

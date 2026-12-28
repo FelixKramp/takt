@@ -26,6 +26,9 @@ const _kOverrides = 'takt_ski_booklet_overrides';
 /// Session gehören noch dazu (siehe `getWorkoutRoute`).
 const int _kClipPadMs = 5000;
 
+/// So lange holt ein zweiter Tipp entfernte Handhaken in ihre Saison zurück.
+const int _kUndoMs = 60 * 60 * 1000;
+
 /// Was ein Skitag zu einem Gebiet beigetragen hat (A7).
 class SkiDayInResort {
   const SkiDayInResort(this.resort, this.entries);
@@ -328,8 +331,8 @@ abstract final class BookletStore {
   ///
   /// Offen → von Hand abgehakt. Von Hand abgehakt → wieder offen. Per GPS
   /// erkannt → ausgeblendet. Ausgeblendet → die erkannten Fahrten zählen
-  /// wieder. Über „Alle Zeiten" entfernte Handhaken merkt sich das Heft als
-  /// ausgeblendet, damit ein zweiter Tipp jeden in seine Saison zurückholt.
+  /// wieder. Über „Alle Zeiten" entfernte Handhaken merkt sich das Heft, damit
+  /// ein zweiter Tipp kurz danach jeden in seine Saison zurückholt.
   static Future<void> toggle(
     SkiResort r,
     BookletItem item,
@@ -358,20 +361,25 @@ abstract final class BookletStore {
         if (p.done) {
           for (final o in own) {
             if (o.state == OverrideState.checked) {
-              next[o.season] = season == null ? OverrideState.dismissed : null;
+              next[o.season] = season == null ? OverrideState.removed : null;
             }
           }
           for (final s in hit) {
             next[s] = OverrideState.dismissed;
           }
-        } else if (p.hiddenRides > 0 || (season == null && own.isNotEmpty)) {
-          for (final o in own) {
-            next[o.season] = season != null || hit.contains(o.season)
-                ? null
-                : OverrideState.checked;
-          }
         } else {
-          next[season ?? SkiSeason.of(at)] = OverrideState.checked;
+          for (final o in own) {
+            if (p.hiddenRides > 0 && hit.contains(o.season)) {
+              next[o.season] = null;
+            } else if (season == null &&
+                o.state == OverrideState.removed &&
+                at.millisecondsSinceEpoch - o.updatedMs < _kUndoMs) {
+              next[o.season] = OverrideState.checked;
+            }
+          }
+          if (next.isEmpty) {
+            next[season ?? SkiSeason.of(at)] = OverrideState.checked;
+          }
         }
         await (await LocalDb.instance).transaction((txn) async {
           for (final MapEntry(key: s, value: state) in next.entries) {

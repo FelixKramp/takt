@@ -196,6 +196,98 @@ void main() {
     }
   });
 
+  test('A3/A9: Rast kurz nach dem Start oder vor dem Ziel kostet nichts', () {
+    // Zwei Pisten: 1000 m mit 150 und 450 m mit 70 Höhenmetern.
+    for (final (len, drop) in [(1000.0, 150.0), (450.0, 70.0)]) {
+      final r = _resort([
+        _piste('p1', [
+          [(0.0, len), (0.0, 0.0)],
+        ]),
+      ]);
+      for (final at in [80.0, 130.0, len / 2, len - 130, len - 80]) {
+        for (final sec in [65, 90, 600]) {
+          final y = len - at, h = 1500 + drop * (1 - at / len);
+          final pts = chainRides([
+            (t) => ride([(0, len), (0, y)],
+                startMs: t, speed: 7, altTop: 1500 + drop, altEnd: h),
+            (t) => ride([(0, y), (0, 0)],
+                startMs: t, speed: 7, altTop: h, altEnd: 1500),
+          ], _t0, gapSec: sec);
+          final c = _match(r, pts);
+          expect(c, hasLength(1), reason: '$len m, $sec s Rast nach $at m');
+          expect(c.single.durationMs! / 1000, closeTo(len * .9 / 7 + sec, 4),
+              reason: '$len m, $sec s Rast nach $at m');
+        }
+      }
+    }
+  });
+
+  test('A3: Variante, die mitten aus einem Kartenstück abzweigt, zählt', () {
+    final r = _resort([
+      _piste('p1', [
+        [(0.0, 1500.0), (0.0, 0.0)],
+        [(0.0, 700.0), (250.0, 500.0), (300.0, 0.0)],
+      ], paths: [
+        [0],
+      ]),
+    ]);
+    final c = _match(
+        r,
+        ride([(0, 1500), (0, 700), (250, 500), (300, 0)], startMs: _t0));
+    expect(c, hasLength(1));
+    expect(c.single.durationMs, isNull, reason: 'gestoppt wird der Hauptweg');
+  });
+
+  test('A3: parallele Teilstücke zählen nicht doppelt', () {
+    final r = _resort([
+      _piste('p1', [
+        [(0.0, 1500.0), (0.0, 0.0)],
+        [(12.0, 1500.0), (12.0, 700.0)],
+      ], paths: [
+        [0],
+      ]),
+    ]);
+    expect(_match(r, ride([(6, 1500), (6, 700)], startMs: _t0)), isEmpty,
+        reason: '800 von 1500 m, auch wenn zwei Linien danebenliegen');
+  });
+
+  test('A3: Rast an der Talstation verschiebt die Uhrzeit des Lifts nicht', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    final pts = chainRides([
+      (t) => [
+            for (var i = 0; i < 1500; i++)
+              ...ride([(300, 0), (300, 0)],
+                      startMs: t + i * 1000,
+                      altTop: 1500,
+                      altEnd: 1500,
+                      noise: 8,
+                      seed: i)
+                  .take(1),
+          ],
+      (t) => ride(_liftUp, startMs: t, speed: 5, altTop: 1500, altEnd: 1900),
+    ], _t0, gapSec: 1);
+    expect((_match(r, pts).single.tsMs - _t0) / 1000, closeTo(1500, 15));
+  });
+
+  test('A3: zwei Liftfahrten ohne aufgezeichnete Abfahrt sind zwei', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    List<RoutePoint> up(int t) =>
+        ride(_liftUp, startMs: t, speed: 5, altTop: 1500, altEnd: 1900);
+    expect(_match(r, chainRides([up, up], _t0, gapSec: 400)), hasLength(2));
+  });
+
+  test('A3: kurzer Übungslift mit Halt bekommt seinen Haken', () {
+    const kurz = [(300.0, 0.0), (300.0, 200.0)];
+    final r = _resort([], [_lift('l1', kurz)]);
+    final pts = chainRides([
+      (t) => ride([(300, 0), (300, 100)],
+          startMs: t, speed: 2, altTop: 1500, altEnd: 1520),
+      (t) => ride([(300, 100), (300, 200)],
+          startMs: t, speed: 2, altTop: 1520, altEnd: 1540),
+    ], _t0, gapSec: 70);
+    expect(_match(r, pts), hasLength(1));
+  });
+
   test('A3: GPS-Ausfall in der Gondel kostet den Haken nicht', () {
     final r = _resort([], [_lift('l1', _liftUp)]);
     for (final from in [20, 100, 180]) {
