@@ -64,6 +64,7 @@ import '../../takt/detail/hr_scrub.dart' show TaktHrScrub;
 import '../../takt/detail/zone_baseline.dart' show ZoneRange, loadZoneNormalRanges;
 import '../../takt/takt_text.dart' show TaktText;
 // TAKT (Feature 21): Ski- & Snowboard-Auswertung.
+import '../../takt/ski/booklet/booklet_entry.dart' show TaktSkiDayCard;
 import '../../takt/ski/ski_models.dart' show SkiAnalysis, isSkiSport;
 import '../../takt/ski/ski_summary_views.dart'
     show TaktSkiOverview, TaktSkiRunsTab, buildSkiExtraGraphs, skiHeroOf;
@@ -1793,7 +1794,11 @@ class _ActivitySummaryState extends State<ActivitySummary> {
       case Arch.journey:
         // TAKT (Feature 21): Ski-/Snowboard-Übersicht statt generischem Wander-Profil.
         if (r.ski != null) {
-          return [TaktSkiOverview(ski: r.ski!, route: r.route)];
+          return [
+            TaktSkiOverview(ski: r.ski!, route: r.route),
+            // TAKT (Feature 22): Pisten und Lifte dieses Tages im Sammelheft.
+            if (r.sessionId != null) TaktSkiDayCard(sessionId: r.sessionId!),
+          ];
         }
         if (r.elevationM.length < 2) {
           return [

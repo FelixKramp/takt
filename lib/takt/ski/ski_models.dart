@@ -157,6 +157,10 @@ class SkiTelemetryData {
   final List<SkiJump> jumps;
   final List<SkiSecondSample> samples;
 
+  /// Vom Nutzer pausierte Zeiträume (Beginn, Ende) in Epoch-Millisekunden.
+  /// Das GPS läuft in der Pause weiter; für Pistenzeiten zählt sie nicht.
+  final List<(int, int)> pausesMs;
+
   const SkiTelemetryData({
     this.hasAccel = false,
     this.hasGyro = false,
@@ -164,9 +168,21 @@ class SkiTelemetryData {
     this.turns = const [],
     this.jumps = const [],
     this.samples = const [],
+    this.pausesMs = const [],
   });
 
-  bool get isEmpty => turns.isEmpty && jumps.isEmpty && samples.isEmpty;
+  bool get isEmpty =>
+      turns.isEmpty && jumps.isEmpty && samples.isEmpty && pausesMs.isEmpty;
+
+  SkiTelemetryData withPauses(List<(int, int)> pauses) => SkiTelemetryData(
+        hasAccel: hasAccel,
+        hasGyro: hasGyro,
+        hasBarometer: hasBarometer,
+        turns: turns,
+        jumps: jumps,
+        samples: samples,
+        pausesMs: pauses,
+      );
 
   String encode() => jsonEncode({
         'v': 1,
@@ -176,6 +192,10 @@ class SkiTelemetryData {
         'turns': [for (final t in turns) t.toJson()],
         'jumps': [for (final j in jumps) j.toJson()],
         'sec': [for (final s in samples) s.toJson()],
+        if (pausesMs.isNotEmpty)
+          'pause': [
+            for (final (from, to) in pausesMs) [from, to],
+          ],
       });
 
   static SkiTelemetryData? decode(String? raw) {
@@ -202,6 +222,11 @@ class SkiTelemetryData {
         turns: turns,
         jumps: jumps,
         samples: samples,
+        pausesMs: [
+          for (final e in (m['pause'] as List? ?? const []))
+            if (e case [final int from, final int to] when to >= from)
+              (from, to),
+        ],
       );
     } catch (_) {
       return null;

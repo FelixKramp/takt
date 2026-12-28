@@ -313,6 +313,10 @@ class LocalDb {
     'workout_route',
     'workout_split',
     'takt_ski_telemetry',
+    // TAKT (Feature 22): Pisten-Sammelheft.
+    'takt_ski_resorts',
+    'takt_ski_checkins',
+    'takt_ski_booklet_overrides',
     // The only copy of what a paired sensor measured during a session.
     'external_hr',
     'imported_measurement',
@@ -1530,6 +1534,8 @@ class LocalDb {
     await _createTaktWorkoutPlans(db);
     // TAKT (Feature 21): Lokale Ski-/Snowboard-Sensor-Telemetrie.
     await _createTaktSkiTelemetry(db);
+    // TAKT (Feature 22): Pisten-Sammelheft.
+    await _createTaktSkiBooklet(db);
     await _createAlarmSchedule(db);
     // CREATE TABLE IF NOT EXISTS on the every-open repair path, no schema
     // version bump needed — additive, no backfill (see _createImportedWorkout
@@ -5811,6 +5817,8 @@ class LocalDb {
     await _createTaktWorkoutPlans(db);
     // TAKT (Feature 21): Lokale Ski-/Snowboard-Sensor-Telemetrie.
     await _createTaktSkiTelemetry(db);
+    // TAKT (Feature 22): Pisten-Sammelheft.
+    await _createTaktSkiBooklet(db);
   }
 
   /// TAKT (Feature 18): Gespeicherte Gym-/Krafttrainingspläne (lokal & Claude-Import).
@@ -11675,6 +11683,7 @@ class LocalDb {
           'strength_set',
           'session_sensor',
           'takt_ski_telemetry',
+          'takt_ski_checkins',
         ]) {
           deleted += await txn.rawDelete(
             'DELETE FROM $child WHERE session_id IN '
@@ -12050,6 +12059,10 @@ class LocalDb {
       'workout_route',
       'workout_split',
       'takt_ski_telemetry',
+      // TAKT (Feature 22): Pisten-Sammelheft.
+      'takt_ski_resorts',
+      'takt_ski_checkins',
+      'takt_ski_booklet_overrides',
       // The user's sleep corrections. These are the ONLY copy of them — the
       // detector's output is deliberately not baked in, so a restore that
       // skipped these would silently reinstate every nap the user had deleted
@@ -12152,6 +12165,14 @@ class LocalDb {
     'cycle_log': (['date'], null),
     'sessions': (['id'], null),
     'strength_set': (['session_id'], null),
+    // TAKT (Feature 22): Der neuere Kartenstand und die neuere Handkorrektur
+    // gewinnen; die Treffer eines Skitags kommen nur als Ganzes zurück.
+    'takt_ski_resorts': (['id'], 'updated_ts'),
+    'takt_ski_booklet_overrides': (
+      ['resort_id', 'item_kind', 'item_id', 'season'],
+      'updated_ts',
+    ),
+    'takt_ski_checkins': (['resort_id', 'session_id'], null),
   };
 
   /// `raw_archive` out of a backup, whichever layout wrote it: the frame
@@ -13398,6 +13419,9 @@ class LocalDb {
       'workout_route',
       'workout_split',
       'takt_ski_telemetry',
+      'takt_ski_resorts',
+      'takt_ski_checkins',
+      'takt_ski_booklet_overrides',
       'notif_fired',
       'metric_series_version',
       'metric_method',
@@ -15315,6 +15339,50 @@ class LocalDb {
     await db.delete('strength_set', where: 'session_id = ?', whereArgs: [id]);
     // TAKT (Feature 21): Ski-Telemetrie der gelöschten Session mit entfernen.
     await db.delete('takt_ski_telemetry', where: 'session_id = ?', whereArgs: [id]);
+    // TAKT (Feature 22): … und ihre Treffer im Pisten-Sammelheft.
+    await db.delete('takt_ski_checkins', where: 'session_id = ?', whereArgs: [id]);
+  }
+
+  /// TAKT (Feature 22): Pisten-Sammelheft. Gelesen und geschrieben wird es in
+  /// `lib/takt/ski/booklet/booklet_store.dart`.
+  static Future<void> _createTaktSkiBooklet(Database db) async {
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS takt_ski_resorts (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        bbox_json TEXT NOT NULL,
+        payload_json TEXT NOT NULL,
+        updated_ts INTEGER NOT NULL
+      )
+    ''');
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS takt_ski_checkins (
+        resort_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        session_id TEXT NOT NULL,
+        run_index INTEGER NOT NULL,
+        ts_ms INTEGER NOT NULL,
+        max_speed_mps REAL,
+        duration_ms INTEGER,
+        PRIMARY KEY (resort_id, item_kind, item_id, session_id, run_index)
+      )
+    ''');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_takt_ski_checkins_session '
+      'ON takt_ski_checkins(session_id)',
+    );
+    await db.execute('''
+      CREATE TABLE IF NOT EXISTS takt_ski_booklet_overrides (
+        resort_id TEXT NOT NULL,
+        item_kind TEXT NOT NULL,
+        item_id TEXT NOT NULL,
+        season TEXT NOT NULL,
+        state TEXT NOT NULL,
+        updated_ts INTEGER NOT NULL,
+        PRIMARY KEY (resort_id, item_kind, item_id, season)
+      )
+    ''');
   }
 
   /// TAKT (Feature 21): Lokale Handy-Sensor-Telemetrie (Schwünge, G-Kräfte,

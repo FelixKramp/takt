@@ -44,6 +44,7 @@ import '../data/day_label.dart';
 import '../data/db.dart';
 import '../data/local_repository.dart';
 // TAKT (Feature 21): Live-Ski-/Snowboard-Koordinator (GPS + Handy-Sensoren).
+import '../takt/ski/booklet/booklet_store.dart' show BookletStore;
 import '../takt/ski/ski_controller.dart';
 import '../takt/ski/ski_models.dart' show isSkiSport, kSkiMaxPlausibleSpeedMps;
 import '../gps/route_math.dart' as rmath;
@@ -1054,6 +1055,10 @@ class WorkoutController {
       if (skiJson != null) {
         await LocalDb.saveSkiTelemetry(id, skiJson);
         _pendingSkiTelemetryJson = null;
+      }
+      // TAKT (Feature 22): Skitag im Hintergrund mit dem Sammelheft abgleichen.
+      if (isSkiSport(w.type)) {
+        unawaited(BookletStore.matchSession(id).catchError((Object _) {}));
       }
       final sensor = _workoutSensor;
       if (sensor != null) await LocalDb.stampSessionSensor(id, sensor);

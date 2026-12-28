@@ -1,4 +1,4 @@
-> Dieses Dokument stammt aus OpenStrap Edge. Für Takt gilt zusätzlich: Takt sendet keine Absturzberichte und keine Tickets. Die einzige eigene Netzabfrage ist die tägliche Update-Prüfung gegen GitHub, sie enthält keine Gesundheitsdaten. Sicherheitsprobleme bitte als Issue in FelixKramp/takt melden.
+> Dieses Dokument stammt aus OpenStrap Edge. Für Takt gilt zusätzlich: Takt sendet keine Absturzberichte und keine Tickets. Von sich aus fragt Takt nur einmal am Tag bei GitHub nach Updates, ohne Gesundheitsdaten. Das Pisten-Sammelheft lädt Skigebiete von OpenStreetMap-Servern, aber nur, wenn du dort suchst, lädst oder aktualisierst. Übertragen werden Suchbegriff, auf etwa 1 km gerundeter Suchort oder Gebietskennung (dazu wie bei jeder Abfrage deine IP-Adresse), nie deine GPS-Strecken. Für „Mein Standort“ liest Takt dabei einmal grob deine Position. Sicherheitsprobleme bitte als Issue in FelixKramp/takt melden.
 
 # Privacy Policy — Edge / OpenStrap
 

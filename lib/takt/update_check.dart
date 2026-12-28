@@ -1,5 +1,7 @@
 // Fragt höchstens einmal am Tag die GitHub-Releases von Takt ab. Das ist die
-// einzige Netzabfrage von Takt selbst, sie enthält keine Gesundheitsdaten.
+// einzige Netzabfrage, die Takt von sich aus macht, sie enthält keine
+// Gesundheitsdaten. Das Pisten-Sammelheft (Feature 22) lädt Karten nur nach
+// einem Tipp.
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';

@@ -123,6 +123,14 @@ const Map<String, (SliceKeep, String?, String)> kSliceTables = {
   'notifications': (SliceKeep.all, null, 'in-app notifications'),
   'notif_fired': (SliceKeep.all, null, 'notification history'),
   'notif_slots': (SliceKeep.all, null, 'notification slots'),
+  // TAKT (Features 17, 18, 21): same rows the fallback kept before.
+  'takt_rep_template': (SliceKeep.recent, 'created_at', 'rep counting templates'),
+  'takt_workout_plan': (SliceKeep.recent, 'created_at', 'gym plans'),
+  'takt_ski_telemetry': (SliceKeep.all, null, 'ski sensor summary per workout'),
+  // TAKT (Feature 22): where someone skis stays on the phone.
+  'takt_ski_resorts': (SliceKeep.none, null, 'downloaded piste maps'),
+  'takt_ski_checkins': (SliceKeep.none, null, 'pistes skied, rebuilt from GPS'),
+  'takt_ski_booklet_overrides': (SliceKeep.none, null, 'pistes ticked by hand'),
 };
 
 /// Time columns an unlisted table is sliced on, first match wins.

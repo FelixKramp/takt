@@ -85,6 +85,10 @@ class TaktSkiController implements LiveSkiBridge {
   bool _paused = false;
   bool _disposed = false;
 
+  // Pausen des Nutzers, für die Pistenzeiten im Sammelheft (Feature 22).
+  final List<(int, int)> _pauses = [];
+  int? _pausedSinceMs;
+
   // Live-GPS-Verlauf für Phasen- und Run-Erkennung (~12 s)
   final List<({int tsMs, double lat, double lng, double? alt, double? speed})>
       _window = [];
@@ -164,10 +168,23 @@ class TaktSkiController implements LiveSkiBridge {
     if (_paused == paused || _disposed) return;
     _paused = paused;
     if (paused) {
+      _pausedSinceMs = DateTime.now().millisecondsSinceEpoch;
+    } else {
+      _closePause();
+    }
+    if (paused) {
       _phase = SkiSegmentKind.pause;
       _currentSpeedMps = null;
     }
     _emitIfChanged(force: true);
+  }
+
+  void _closePause() {
+    final from = _pausedSinceMs;
+    if (from == null) return;
+    _pausedSinceMs = null;
+    final to = DateTime.now().millisecondsSinceEpoch;
+    _pauses.add((from, to < from ? from : to));
   }
 
   /// Wird von `WorkoutController` bei jedem akzeptierten GPS-Punkt aufgerufen.
@@ -425,7 +442,9 @@ class TaktSkiController implements LiveSkiBridge {
     if (_inRun && _window.isNotEmpty) {
       _finishCurrentRun(_window.last.tsMs);
     }
-    return _imu.finish();
+    _closePause();
+    final data = _imu.finish();
+    return _pauses.isEmpty ? data : data.withPauses(List.of(_pauses));
   }
 
   void dispose() {

@@ -1,0 +1,62 @@
+# Feature 22 – Pisten-Sammelheft (Architektur)
+
+## Leitidee & Datenschutz
+- **GPS-Tracks bleiben 100 % auf dem Gerät.** Zum Laden eines Skigebiets werden ausschließlich ein Suchbegriff oder eine grobe Such-Koordinate (auf ~1 km gerundet) an die öffentliche OpenStreetMap-Overpass-/Nominatim-Schnittstelle gesendet. Der gesamte Pisten-Abgleich läuft rein lokal in Dart (schwere Läufe in einem Hintergrund-Isolate, nie auf dem UI-Thread).
+- **Alles unter `lib/takt/ski/booklet/`** (neuer Code sauber gekapselt, Upstream-Dateien nur mit winzigen `TAKT (Feature 22)`-Haken).
+
+## Modulstruktur (`lib/takt/ski/booklet/`)
+| Datei | Aufgabe |
+|---|---|
+| `booklet_models.dart` | Werttypen: Gebiet, Piste, Lift, Skisaison (1.10.–30.9.), Fahrt, Handkorrektur, daraus berechneter Fortschritt (`ResortProgress`) und Tagesbeitrag (`sessionEntries`). |
+| `geo_line.dart` | Meter-Ebene, Projektion auf Linien, Vereinfachen (Douglas-Peucker). |
+| `osm_resort_parser.dart` | Overpass-Antwort → Gebiet. Fasst Teilstücke zusammen, verkettet sie bergab (Ende → Anfang < 30 m), legt die Messstrecke `timedLine` fest (`null`, wenn < 80 % der Pistenlänge oder < 200 m). |
+| `osm_resort_client.dart` | Netz: Suche nach Name (Overpass, dann Ort über Nominatim), Umkreis 15 km, Download. Zweiter Server als Ersatz, Größenlimit, drei Fehlerarten. |
+| `piste_matcher.dart` | Reiner Abgleich einer GPS-Spur gegen Pisten und Lifte samt Zeit. |
+| `booklet_store.dart` | Einziger Datenbankzugriff. Alle Schreibvorgänge laufen nacheinander, der Abgleich im Isolate (`off_main.dart`). |
+| `booklet_map.dart` | Offline-Karte. Ohne Zahlen, weil gemalter Text dem Displaystreifen nicht ausweichen kann. |
+| `booklet_screen.dart`, `booklet_widgets.dart`, `booklet_search.dart` | Heft, Detailblatt, Suchblatt. `BookletView` ist frei von Datenbank und Netz. |
+| `booklet_entry.dart` | Zeile im Ski-Setup, Karte in der Ski-Zusammenfassung. |
+| `booklet_text.dart` | Texte (de/en) und Formate. |
+
+### So wird abgeglichen
+- **Abfahrt = Lift bis Lift.** Pausen auf der Piste teilen eine Fahrt nicht, damit Stehenbleiben mitzählt (A9).
+- **Abdeckung (60 %)** misst Fortschritt entlang der Piste in 15-m-Stücken. Kreuzen oder im Lift darüberfahren deckt nichts ab. Bei Pisten mit Varianten reichen 60 % eines durchgehenden Wegs, man muss nicht jede Variante fahren.
+- **Falsch herum gezeichnete Pisten** zählen nur, wenn die Spur dabei wirklich fällt (mindestens 5 m und 4 % des Wegs).
+- **Lücken** über 60 s zählen nicht als gefahren. Für die Zeit gilt die engere Regel der Spec (> 10 s und > 60 m).
+- **Pausen des Nutzers** speichert die Ski-Telemetrie mit (`pausesMs`), das GPS läuft in der Pause weiter.
+- **Kartenschnipsel** unter 150 m gehen in der angrenzenden Piste mit gleicher Nummer oder gleichem Namen auf.
+- **Ausblenden (A4)** gilt für Fahrten bis zu diesem Moment. Eine spätere echte Fahrt zählt wieder.
+- Abfahrten unter 25 Höhenmetern erkennt Feature 21 nicht, sehr kurze Pisten lassen sich deshalb nur von Hand abhaken.
+
+## Persistenz (additiv in `lib/data/db.dart`, ohne Schema-Version-Bump)
+Drei additive Tabellen in `_repairOpenSchema`, `_createUserTables`, `_salvageTables`, `_restoreTables` und `wipeAll`:
+1. `takt_ski_resorts (id TEXT PRIMARY KEY, name TEXT NOT NULL, bbox_json TEXT NOT NULL, payload_json TEXT NOT NULL, updated_ts INTEGER NOT NULL)` — speichert Pisten & Lifte inkl. komprimierter Geometrie komplett offline (~35 KB für 86 Pisten).
+2. `takt_ski_checkins (resort_id TEXT NOT NULL, item_kind TEXT NOT NULL, item_id TEXT NOT NULL, session_id TEXT NOT NULL, run_index INTEGER NOT NULL, ts_ms INTEGER NOT NULL, max_speed_mps REAL, duration_ms INTEGER, PRIMARY KEY (resort_id, item_kind, item_id, session_id, run_index))` — automatische GPS-Treffer; die Saison folgt aus `ts_ms`; kaskadiert beim Löschen einer Session (`deleteSession`, `deleteDays`) und beim Löschen eines Gebiets.
+3. `takt_ski_booklet_overrides (resort_id TEXT NOT NULL, item_kind TEXT NOT NULL, item_id TEXT NOT NULL, season TEXT NOT NULL, state TEXT NOT NULL, updated_ts INTEGER NOT NULL, PRIMARY KEY (resort_id, item_kind, item_id, season))` — `state IN ('checked', 'dismissed')` für manuelles Abhaken oder Ausblenden eines Fehl-Treffers.
+
+Beim Wiederherstellen gewinnen der neuere Kartenstand und die neuere Handkorrektur; Treffer eines Skitags kommen nur als Ganzes zurück.
+
+Nach einer Gebiets-Aktualisierung werden die Treffer Skitag für Skitag aus `workout_route` neu berechnet und ersetzt, Reste verschwundener Pisten entfernt; Handkorrekturen bleiben. Skitage ohne gespeicherte Spur behalten ihre Treffer.
+
+**Gegenprobe mit echten Kartendaten (28.12.2026, OpenStreetMap), simulierte Abfahrten mit ~7 m GPS-Streuung und Schwüngen:**
+
+| | großes Gebiet | kleines Gebiet |
+|---|---|---|
+| Pisten im Heft | 86 | 31 |
+| erkannt (ab 130 m Länge) | 76 von 76 | 29 von 29 |
+| fälschlich zusätzlich | 4 (kurze Nachbarstücke) | 0 |
+| Messstrecke vorhanden | 52 von 73 Pisten ab 222 m | 19 von 28 |
+| Zeit gemessen, mittlere Abweichung | 49 von 52, 0,0 s | 18 von 19, 0,1 s |
+| Lifte erkannt | 41 von 46 (Rest ≤ 113 m) | 14 von 15 |
+
+Ohne Messstrecke sind vor allem Pisten mit Varianten: Die Varianten zählen zur Pistenlänge, die längste Linie bleibt dann unter 80 %.
+
+## Punktuelle Upstream-Haken (`TAKT (Feature 22)`)
+1. `lib/data/db.dart`: drei additive Tabellen, Löschkaskade, Backup-Listen.
+2. `lib/ui2/activity/setup.dart`: Klickbare Zeile „Pisten-Sammelheft“ unter dem Ski-Tracking-Hinweis (nur bei `isSkiSport`).
+3. `lib/state/workout_controller.dart`: Abgleich im Hintergrund, sobald eine Ski-Session gespeichert ist.
+4. `lib/ui2/activity/summary.dart`: `TaktSkiDayCard` unter der Ski-Übersicht. Wurde der Tag noch nie abgeglichen, holt sie das nach.
+5. `lib/data/recent_slice.dart`: die drei Tabellen kommen nie in einen Fehlerbericht.
+
+## Externe Dienste & Kosten
+- **OpenStreetMap (Overpass API + Nominatim):** kostenlos, kein API-Key, kein Account, keine manuelle Einrichtung für Felix nötig. Nur auf expliziten Nutzer-Tipp aktiv; danach 100 % offline.

@@ -23,6 +23,7 @@ import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
 import '../../takt/plans/plan_setup_section.dart' show TaktPlanSetupSection;
 // TAKT (Feature 21): Ski-/Snowboard-Hinweis im Setup + Takt-Haut weiterreichen.
 import '../../takt/look.dart' show TaktLook;
+import '../../takt/ski/booklet/booklet_entry.dart' show TaktBookletSetupRow;
 import '../../takt/ski/ski_models.dart' show isSkiSport;
 import '../grammar.dart';
 import '../theme.dart';
@@ -212,6 +213,9 @@ class _ActivitySetupState extends State<ActivitySetup> {
                             : 'Detects runs & lifts, speed, vertical drop and turns locally via GPS & phone sensors',
                         null,
                       ),
+                      Divider(color: p.line, height: 1),
+                      // TAKT (Feature 22): Einstieg ins Pisten-Sammelheft.
+                      const TaktBookletSetupRow(),
                       Divider(color: p.line, height: 1),
                     ],
                     _row(

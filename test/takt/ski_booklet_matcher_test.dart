@@ -1,0 +1,336 @@
+// Feature 22 – GPS-Spur gegen Pisten und Lifte abgleichen (A3, A9).
+import 'dart:math' as math;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:openstrap_edge/gps/route_models.dart';
+import 'package:openstrap_edge/takt/ski/booklet/booklet_models.dart';
+import 'package:openstrap_edge/takt/ski/booklet/piste_matcher.dart';
+
+import 'support/booklet_fixture.dart';
+
+final _t0 = DateTime(2026, 12, 27, 10).millisecondsSinceEpoch;
+
+/// Piste von (0, 1500) nach (0, 0), Zeitmessung über die ganze Linie.
+ResortPiste _piste(String id, List<List<(double, double)>> lines,
+    {List<List<int>>? paths, bool timed = true}) {
+  final geo = [for (final l in lines) lineOf(l)];
+  return ResortPiste(
+    id: id,
+    ref: id,
+    name: id,
+    difficulty: PisteDifficulty.red,
+    lengthM: geo.fold(0, (a, l) => a + lineLength(l)),
+    lines: geo,
+    paths: paths ?? [for (var i = 0; i < geo.length; i++) [i]],
+    timedLine: timed ? geo.first : null,
+  );
+}
+
+const _down = [(0.0, 1500.0), (0.0, 0.0)];
+const _liftUp = [(300.0, 0.0), (300.0, 1500.0)];
+
+ResortLift _lift(String id, List<(double, double)> l) => ResortLift(
+      id: id,
+      name: id,
+      liftKind: LiftKind.chair,
+      lengthM: lineLength(lineOf(l)),
+      lines: [lineOf(l)],
+    );
+
+SkiResort _resort(List<ResortPiste> p, [List<ResortLift> l = const []]) =>
+    SkiResort(
+      id: 'way/1',
+      name: 'Testberg',
+      box: GeoBox.of([at(-3000, -3000), at(3000, 3000)])!,
+      isArea: true,
+      pistes: p,
+      lifts: l,
+      updatedMs: 0,
+    );
+
+List<BookletCheckin> _match(SkiResort r, List<RoutePoint> pts,
+        {List<(int, int)> pauses = const []}) =>
+    matchSession(
+        resort: r, sessionId: 's1', points: pts, pausesMs: pauses);
+
+List<BookletCheckin> _of(List<BookletCheckin> c, String id) =>
+    [for (final e in c) if (e.itemId == id) e];
+
+void main() {
+  test('A3: ganze Abfahrt mit Schwüngen hakt die Piste ab', () {
+    final c = _match(
+      _resort([_piste('p1', [_down])]),
+      ride(_down, startMs: _t0, speed: 14, carve: 12),
+    );
+    final hit = c.single;
+    expect(hit.itemId, 'p1');
+    expect(hit.runIndex, 1);
+    expect(hit.sessionId, 's1');
+    expect((hit.tsMs - _t0).abs(), lessThan(15000));
+    expect(hit.maxSpeedMps, closeTo(14, .5));
+    expect(hit.season, const SkiSeason(2026));
+  });
+
+  test('A3: 60 % reichen, 50 % nicht', () {
+    final r = _resort([_piste('p1', [_down])]);
+    expect(
+        _match(r, ride([(0, 1500), (0, 520)], startMs: _t0)), hasLength(1));
+    expect(_match(r, ride([(0, 1500), (0, 760)], startMs: _t0)), isEmpty);
+  });
+
+  test('A3: Kreuzen und danebenfahren zählt nicht', () {
+    final r = _resort([
+      _piste('quer', [
+        [(-700.0, 700.0), (700.0, 650.0)],
+      ]),
+      _piste('kurz', [
+        [(-60.0, 900.0), (60.0, 900.0)],
+      ]),
+      _piste('neben', [
+        [(60.0, 1500.0), (60.0, 0.0)],
+      ]),
+      _piste('p1', [_down]),
+    ]);
+    final c = _match(r, ride(_down, startMs: _t0, carve: 8));
+    expect(c.map((e) => e.itemId), ['p1']);
+  });
+
+  test('A3: Lift neben der Piste hakt nur den Lift ab', () {
+    final r = _resort([
+      _piste('unterm-lift', [
+        [(300.0, 1500.0), (300.0, 0.0)],
+      ]),
+    ], [
+      _lift('l1', _liftUp),
+      // In der Karte bergab gezeichnet, gefahren wird trotzdem hinauf.
+      _lift('l2', [(310, 1500), (310, 0)]),
+      _lift('fern', [(500, 0), (500, 1500)]),
+    ]);
+    final c = _match(
+        r,
+        ride(_liftUp, startMs: _t0, speed: 5, altTop: 1500, altEnd: 1900));
+    expect(c.map((e) => (e.kind, e.itemId)),
+        [(BookletKind.lift, 'l1'), (BookletKind.lift, 'l2')]);
+    expect(c.first.maxSpeedMps, isNull);
+    expect(c.first.durationMs, isNull);
+  });
+
+  test('A3: Abfahrt neben dem Lift hakt den Lift nicht ab', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    expect(
+        _match(r, ride([(300, 1500), (300, 0)], startMs: _t0)), isEmpty);
+  });
+
+  test('A3: ein Skitag mit Lift und zwei Abfahrten', () {
+    final r = _resort([_piste('p1', [_down])], [_lift('l1', _liftUp)]);
+    final pts = chainRides([
+      (t) => ride(_down, startMs: t, speed: 12, altTop: 1900, altEnd: 1500),
+      (t) => ride(_liftUp, startMs: t, speed: 5, altTop: 1500, altEnd: 1900),
+      (t) => ride(_down, startMs: t, speed: 18, altTop: 1900, altEnd: 1500),
+    ], _t0);
+    final c = _match(r, pts);
+    final p = _of(c, 'p1');
+    expect(p, hasLength(2));
+    expect(p.map((e) => e.runIndex).toSet(), hasLength(2));
+    expect(p[1].maxSpeedMps!, greaterThan(p[0].maxSpeedMps!));
+    expect(p[1].durationMs!, lessThan(p[0].durationMs!));
+    expect(_of(c, 'l1'), hasLength(1));
+  });
+
+  test('A3: Rast auf halber Strecke teilt die Piste nicht', () {
+    final r = _resort([_piste('p1', [_down])]);
+    final pts = chainRides([
+      (t) => ride([(0, 1500), (0, 750)],
+          startMs: t, altTop: 1900, altEnd: 1700),
+      (t) => ride([(0, 750), (0, 0)], startMs: t, altTop: 1700, altEnd: 1500),
+    ], _t0, gapSec: 1200);
+    final c = _match(r, pts);
+    expect(c, hasLength(1));
+    // Stopps zählen mit: gut 20 Minuten Rast stecken in der Zeit.
+    expect(c.single.durationMs!, greaterThan(1200 * 1000));
+  });
+
+  test('A3: ohne aufgezeichneten Lift bleiben zwei Fahrten zwei Fahrten', () {
+    final r = _resort([_piste('p1', [_down])]);
+    final pts = chainRides([
+      (t) => ride(_down, startMs: t, altTop: 1900, altEnd: 1500),
+      (t) => ride(_down, startMs: t, altTop: 1900, altEnd: 1500),
+    ], _t0, gapSec: 600);
+    expect(_match(r, pts), hasLength(2));
+  });
+
+  test('A3: ohne Höhe gibt es keinen Haken', () {
+    final pts = [
+      for (final p in ride(_down, startMs: _t0))
+        RoutePoint(
+            seq: p.seq, tsMs: p.tsMs, lat: p.lat, lng: p.lng, speed: p.speed),
+    ];
+    expect(_match(_resort([_piste('p1', [_down])]), pts), isEmpty);
+  });
+
+  test('A3: Variante einer verzweigten Piste zählt', () {
+    final r = _resort([
+      _piste('p1', [
+        [(0.0, 1500.0), (0.0, 1000.0)],
+        [(0.0, 1000.0), (0.0, 0.0)],
+        [(0.0, 1000.0), (200.0, 500.0), (0.0, 0.0)],
+      ], paths: [
+        [0, 2],
+        [0, 1],
+      ], timed: false),
+    ]);
+    for (final way in [
+      _down,
+      const [(0.0, 1500.0), (0.0, 1000.0), (200.0, 500.0), (0.0, 0.0)],
+    ]) {
+      final c = _match(r, ride(way, startMs: _t0));
+      expect(c, hasLength(1));
+      expect(c.single.durationMs, isNull);
+    }
+  });
+
+  test('A3: in der Karte verkehrt herum gezeichnete Piste zählt trotzdem', () {
+    final r = _resort([
+      _piste('p1', [
+        [(0.0, 0.0), (0.0, 1500.0)],
+      ]),
+    ]);
+    final c = _match(r, ride(_down, startMs: _t0, speed: 15));
+    expect(c, hasLength(1));
+    expect(c.single.durationMs! / 1000, closeTo(1350 / 15, 1.5));
+  });
+
+  test('A3: flacher Verbindungsweg gegen die Pistenrichtung zählt nicht', () {
+    final r = _resort([
+      _piste('weg', [
+        [(500.0, 0.0), (0.0, 0.0)],
+      ]),
+    ]);
+    // Erst 1500 m den Hang hinunter, dann eben gegen die Richtung hinaus.
+    final pts = chainRides([
+      (t) => ride(_down, startMs: t, altTop: 1900, altEnd: 1500),
+      (t) => ride([(0, 0), (500, 0)],
+          startMs: t, speed: 6, altTop: 1500, altEnd: 1500),
+    ], _t0, gapSec: 2);
+    expect(_match(r, pts), isEmpty);
+  });
+
+  test('A3: Serpentinen bringen den Abgleich nicht durcheinander', () {
+    final zig = <(double, double)>[
+      for (var i = 0; i < 8; i++) ...[
+        (i.isEven ? 0.0 : 400.0, 1000.0 - i * 30),
+        (i.isEven ? 400.0 : 0.0, 1000.0 - i * 30),
+      ],
+    ];
+    final r = _resort([_piste('zig', [zig])]);
+    final len = lineLength(lineOf(zig));
+    final c = _match(r, ride(zig, startMs: _t0, speed: 10, carve: 3));
+    expect(c, hasLength(1));
+    expect(c.single.durationMs! / 1000, closeTo(len * .9 / 10, 6));
+    // Geradeaus den Hang hinunter ist nicht die Serpentinenpiste.
+    expect(
+        _match(r, ride([(200, 1050), (200, 700)], startMs: _t0, speed: 8)),
+        isEmpty);
+  });
+
+  group('A9: Bestzeit', () {
+    final r = _resort([_piste('p1', [_down])]);
+
+    test('A9: Zeit zwischen Start- und Ziellinie (5 % bis 95 %)', () {
+      for (final v in [8.0, 13.0, 21.0]) {
+        final c = _match(r, ride(_down, startMs: _t0, speed: v));
+        expect(c.single.durationMs! / 1000, closeTo(1350 / v, 1.5),
+            reason: '$v m/s');
+      }
+    });
+
+    test('A9: vergleichbar, auch wenn man vor dem Start oben seitlich einfährt',
+        () {
+      final a = _match(r, ride(_down, startMs: _t0, speed: 15));
+      final b = _match(
+          r,
+          ride([(-250, 1600), (0, 1480), (0, -200)],
+              startMs: _t0, speed: 15));
+      expect(b.single.durationMs! / 1000,
+          closeTo(a.single.durationMs! / 1000, 2));
+    });
+
+    test('A9: Haken ohne Zeit, wenn ein Stück fehlt', () {
+      expect(
+          _match(r, ride([(0, 1300), (0, 0)], startMs: _t0)).single.durationMs,
+          isNull,
+          reason: 'Startlinie nicht überquert');
+      expect(
+          _match(r, ride([(0, 1500), (0, 200)], startMs: _t0))
+              .single
+              .durationMs,
+          isNull,
+          reason: 'Ziellinie nicht überquert');
+      expect(
+          _match(
+              r,
+              ride([(0, 1500), (0, 1000), (200, 850), (200, 700), (0, 550), (0, 0)],
+                  startMs: _t0)).single.durationMs,
+          isNull,
+          reason: 'mittendrin über 10 % neben der Piste');
+    });
+
+    test('A9: GPS-Lücke über 10 s und 60 m verhindert die Zeit', () {
+      final pts = ride(_down, startMs: _t0, speed: 12);
+      List<RoutePoint> cut(int from, int to) => [
+            for (var i = 0; i < pts.length; i++)
+              if (i < from || i >= to) pts[i],
+          ];
+      expect(_match(r, cut(50, 56)).single.durationMs, isNotNull);
+      expect(_match(r, cut(50, 63)).single.durationMs, isNull);
+    });
+
+    test('A9: Stehenbleiben ist keine Lücke, zählt aber mit', () {
+      final pts = chainRides([
+        (t) => ride([(0, 1500), (0, 800)],
+            startMs: t, speed: 14, altTop: 1900, altEnd: 1700),
+        (t) => ride([(0, 798), (0, 0)],
+            startMs: t, speed: 14, altTop: 1700, altEnd: 1500),
+      ], _t0, gapSec: 45);
+      final c = _match(r, pts);
+      expect(c.single.durationMs! / 1000, closeTo(1350 / 14 + 45, 3));
+    });
+
+    test('A9: Pause der Aufzeichnung auf der Messstrecke verhindert die Zeit',
+        () {
+      final pts = ride(_down, startMs: _t0, speed: 12);
+      expect(
+          _match(r, pts, pauses: [(_t0 + 40000, _t0 + 45000)])
+              .single
+              .durationMs,
+          isNull);
+      expect(
+          _match(r, pts, pauses: [(_t0 - 90000, _t0 - 60000)])
+              .single
+              .durationMs,
+          isNotNull);
+    });
+  });
+
+  test('A3: ein langer Skitag bleibt flott', () {
+    final rnd = math.Random(3);
+    final pistes = [
+      for (var i = 0; i < 80; i++)
+        _piste('p$i', [
+          [
+            for (var k = 0; k < 40; k++)
+              (i * 40.0 - 1600 + rnd.nextInt(10), 1500.0 - k * 38),
+          ],
+        ]),
+    ];
+    final pts = chainRides([
+      for (var i = 0; i < 15; i++) ...[
+        (t) => ride(_down, startMs: t, altTop: 1900, altEnd: 1500),
+        (t) => ride(_liftUp, startMs: t, speed: 5, altTop: 1500, altEnd: 1900),
+      ],
+    ], _t0);
+    final sw = Stopwatch()..start();
+    _match(_resort(pistes, [_lift('l1', _liftUp)]), pts);
+    expect(sw.elapsedMilliseconds, lessThan(4000));
+  });
+}

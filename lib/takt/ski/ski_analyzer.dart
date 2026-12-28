@@ -156,7 +156,7 @@ SkiAnalysis? analyzeSkiSession({
         if (v != null && v > 0) runSpeeds.add(v);
       }
     }
-    maxSpeed = _robustPeakSpeed(runSpeeds);
+    maxSpeed = robustPeakSpeed(runSpeeds);
     if (downhillSec > 0 && downhillDist > 0) {
       avgDownhillSpeed = downhillDist / downhillSec;
     }
@@ -168,7 +168,7 @@ SkiAnalysis? analyzeSkiSession({
     // Keine Höheninfos: wir können Lifte nicht trennen, aber das gemessene
     // Tempo über die Strecke ehrlich ausweisen.
     final allSpeeds = [for (final v in speeds) if (v != null && v > 1.0) v];
-    maxSpeed = _robustPeakSpeed(allSpeeds);
+    maxSpeed = robustPeakSpeed(allSpeeds);
   }
 
   // 7) Gipfel / Tal & Gesamt-Gefälle
@@ -395,7 +395,7 @@ List<double?> _resolveSpeeds(List<RoutePoint> pts) {
 /// Spike-robuste Höchstgeschwindigkeit: ein einzelner GPS-Ausreißer, der mehr
 /// als 15 % über dem zweitschnellsten Punkt liegt, wird nicht als Rekord
 /// verkauft.
-double? _robustPeakSpeed(List<double> values) {
+double? robustPeakSpeed(List<double> values) {
   if (values.isEmpty) return null;
   if (values.length == 1) return values.first;
   final sorted = List<double>.of(values)..sort((a, b) => b.compareTo(a));
@@ -614,7 +614,7 @@ SkiRun _buildRun({
       if (speeds[i] != null && speeds[i]! > 0) speeds[i]!,
   ];
   final avgSpeed = dist > 0 ? dist / durSec : null;
-  final rawMaxSpeed = _robustPeakSpeed(runSpeeds);
+  final rawMaxSpeed = robustPeakSpeed(runSpeeds);
   final maxSpeed = (rawMaxSpeed != null && avgSpeed != null)
       ? math.max(rawMaxSpeed, avgSpeed)
       : (rawMaxSpeed ?? avgSpeed);
