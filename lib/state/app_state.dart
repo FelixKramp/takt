@@ -56,6 +56,7 @@ import '../takt/reps/rep_bridge.dart' show LiveRepBridge;
 import '../takt/reps/rep_controller.dart' show TaktRepController;
 import '../takt/reps/rep_template.dart' show RepMotionTemplate;
 // TAKT (Feature 21): Ski-/Snowboard-Live-Bridge.
+import '../takt/ski/booklet/booklet_store.dart' show BookletStore;
 import '../takt/ski/ski_controller.dart' show LiveSkiBridge;
 import '../ble/ios_ble_restore.dart';
 import '../ble/scale_presence.dart' show ScalePresenceWatcher;
@@ -817,6 +818,8 @@ class AppState extends ChangeNotifier {
         'a format this build cannot read; not imported',
       );
     }
+    // TAKT (Feature 22): Das Backup kann zu einem anderen Kartenstand gehören.
+    unawaited(BookletStore.matchAll().catchError((Object _) {}));
     // Imported rows include derived day_result/metric_series → refresh rollups.
     try {
       await refreshActivityReviews();

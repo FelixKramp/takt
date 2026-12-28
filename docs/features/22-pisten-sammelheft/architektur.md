@@ -9,7 +9,7 @@
 |---|---|
 | `booklet_models.dart` | Werttypen: Gebiet, Piste, Lift, Skisaison (1.10.–30.9.), Fahrt, Handkorrektur, daraus berechneter Fortschritt (`ResortProgress`) und Tagesbeitrag (`sessionEntries`). |
 | `geo_line.dart` | Meter-Ebene, Projektion auf Linien, Vereinfachen (Douglas-Peucker). |
-| `osm_resort_parser.dart` | Overpass-Antwort → Gebiet. Fasst Teilstücke zusammen, verkettet sie bergab (Ende → Anfang < 30 m), legt die Messstrecke `timedLine` fest (`null`, wenn < 80 % der Pistenlänge oder < 200 m). |
+| `osm_resort_parser.dart` | Overpass-Antwort → Gebiet. Fasst Teilstücke zusammen, verkettet sie bergab (Ende → Anfang < 30 m), legt die Messstrecke `timedLine` fest (`null`, wenn < 80 % des Hauptwegs oder < 200 m). |
 | `osm_resort_client.dart` | Netz: Suche nach Name (Overpass, dann Ort über Nominatim), Umkreis 15 km, Download. Zweiter Server als Ersatz, Größenlimit, drei Fehlerarten. |
 | `piste_matcher.dart` | Reiner Abgleich einer GPS-Spur gegen Pisten und Lifte samt Zeit. |
 | `booklet_store.dart` | Einziger Datenbankzugriff. Alle Schreibvorgänge laufen nacheinander, der Abgleich im Isolate (`off_main.dart`). |
@@ -20,13 +20,15 @@
 
 ### So wird abgeglichen
 - **Abfahrt = Lift bis Lift.** Pausen auf der Piste teilen eine Fahrt nicht, damit Stehenbleiben mitzählt (A9).
-- **Abdeckung (60 %)** misst Fortschritt entlang der Piste in 15-m-Stücken. Kreuzen oder im Lift darüberfahren deckt nichts ab. Bei Pisten mit Varianten reichen 60 % eines durchgehenden Wegs, man muss nicht jede Variante fahren.
+- **Abdeckung** misst Fortschritt entlang der Linie in 15-m-Stücken: 75 % bei Pisten, 60 % bei Liften. Kreuzen oder im Lift darüberfahren deckt nichts ab.
+- **Hauptweg** ist der längste Weg von oben nach unten (kleine Kartenlücken überbrückt). Gezählt werden die Meter auf dem besten durchgehenden Weg, also auch auf einer Variante, geteilt durch die Länge des Hauptwegs. Eine kurze Abzweigung allein reicht so nicht.
+- **Bergfahrt = Abfahrt bis Abfahrt.** Hält der Lift an, zerfällt die Aufzeichnung in Stücke; geprüft wird der ganze Abschnitt. In der Gondel dürfen GPS-Punkte bis zu 3 Minuten fehlen.
 - **Falsch herum gezeichnete Pisten** zählen nur, wenn die Spur dabei wirklich fällt (mindestens 5 m und 4 % des Wegs).
-- **Lücken** über 60 s zählen nicht als gefahren. Für die Zeit gilt die engere Regel der Spec (> 10 s und > 60 m).
+- **Lücken** über 60 s zählen auf Pisten nicht als gefahren. Für die Zeit gilt die engere Regel der Spec (> 10 s und > 60 m).
 - **Pausen des Nutzers** speichert die Ski-Telemetrie mit (`pausesMs`), das GPS läuft in der Pause weiter.
 - **Kartenschnipsel** unter 150 m gehen in der angrenzenden Piste mit gleicher Nummer oder gleichem Namen auf.
 - **Ausblenden (A4)** gilt für Fahrten bis zu diesem Moment. Eine spätere echte Fahrt zählt wieder.
-- Abfahrten unter 25 Höhenmetern erkennt Feature 21 nicht, sehr kurze Pisten lassen sich deshalb nur von Hand abhaken.
+- Abfahrten unter 25 Höhenmetern erkennt Feature 21 nicht, sehr kurze Pisten lassen sich deshalb nur von Hand abhaken. An Übungshängen knapp darüber (bis etwa 30 Höhenmeter) können mehrere Runden als eine Fahrt zählen.
 
 ## Persistenz (additiv in `lib/data/db.dart`, ohne Schema-Version-Bump)
 Drei additive Tabellen in `_repairOpenSchema`, `_createUserTables`, `_salvageTables`, `_restoreTables` und `wipeAll`:
@@ -36,6 +38,8 @@ Drei additive Tabellen in `_repairOpenSchema`, `_createUserTables`, `_salvageTab
 
 Beim Wiederherstellen gewinnen der neuere Kartenstand und die neuere Handkorrektur; Treffer eines Skitags kommen nur als Ganzes zurück.
 
+Wird die Sportart eines Skitags geändert, zählen seine Treffer sofort nicht mehr (die Abfrage prüft die Sportart mit). Nach dem Einspielen eines Backups läuft der Abgleich neu, damit alle Zeiten zum geladenen Kartenstand gehören.
+
 Nach einer Gebiets-Aktualisierung werden die Treffer Skitag für Skitag aus `workout_route` neu berechnet und ersetzt, Reste verschwundener Pisten entfernt; Handkorrekturen bleiben. Skitage ohne gespeicherte Spur behalten ihre Treffer.
 
 **Gegenprobe mit echten Kartendaten (28.12.2026, OpenStreetMap), simulierte Abfahrten mit ~7 m GPS-Streuung und Schwüngen:**
@@ -44,19 +48,20 @@ Nach einer Gebiets-Aktualisierung werden die Treffer Skitag für Skitag aus `wor
 |---|---|---|
 | Pisten im Heft | 86 | 31 |
 | erkannt (ab 130 m Länge) | 76 von 76 | 29 von 29 |
-| fälschlich zusätzlich | 4 (kurze Nachbarstücke) | 0 |
-| Messstrecke vorhanden | 52 von 73 Pisten ab 222 m | 19 von 28 |
-| Zeit gemessen, mittlere Abweichung | 49 von 52, 0,0 s | 18 von 19, 0,1 s |
+| fälschlich zusätzlich | 3 (kurze Nachbarstücke) | 0 |
+| Messstrecke vorhanden | 70 von 73 Pisten ab 222 m | 26 von 28 |
+| Zeit gemessen, mittlere Abweichung | 66 von 70, 0,0 s | 25 von 26, 0,1 s |
 | Lifte erkannt | 41 von 46 (Rest ≤ 113 m) | 14 von 15 |
 
-Ohne Messstrecke sind vor allem Pisten mit Varianten: Die Varianten zählen zur Pistenlänge, die längste Linie bleibt dann unter 80 %.
+Ohne Messstrecke bleiben Pisten mit größeren Lücken in der Karte.
 
 ## Punktuelle Upstream-Haken (`TAKT (Feature 22)`)
 1. `lib/data/db.dart`: drei additive Tabellen, Löschkaskade, Backup-Listen.
 2. `lib/ui2/activity/setup.dart`: Klickbare Zeile „Pisten-Sammelheft“ unter dem Ski-Tracking-Hinweis (nur bei `isSkiSport`).
-3. `lib/state/workout_controller.dart`: Abgleich im Hintergrund, sobald eine Ski-Session gespeichert ist.
+3. `lib/state/workout_controller.dart`: Abgleich im Hintergrund, sobald eine Ski-Session gespeichert ist, auch wenn sie erst beim nächsten App-Start beendet wird.
 4. `lib/ui2/activity/summary.dart`: `TaktSkiDayCard` unter der Ski-Übersicht. Wurde der Tag noch nie abgeglichen, holt sie das nach.
-5. `lib/data/recent_slice.dart`: die drei Tabellen kommen nie in einen Fehlerbericht.
+5. `lib/state/app_state.dart`: Abgleich nach dem Einspielen eines Backups.
+6. `lib/data/recent_slice.dart`: die drei Tabellen kommen nie in einen Fehlerbericht.
 
 ## Externe Dienste & Kosten
 - **OpenStreetMap (Overpass API + Nominatim):** kostenlos, kein API-Key, kein Account, keine manuelle Einrichtung für Felix nötig. Nur auf expliziten Nutzer-Tipp aktiv; danach 100 % offline.

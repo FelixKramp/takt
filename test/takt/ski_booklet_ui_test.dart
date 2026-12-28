@@ -10,10 +10,12 @@ import 'package:openstrap_edge/takt/ski/booklet/booklet_models.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_screen.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_search.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_store.dart';
+import 'package:openstrap_edge/takt/ski/booklet/booklet_text.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_widgets.dart';
 import 'package:openstrap_edge/takt/ski/booklet/off_main.dart';
 import 'package:openstrap_edge/takt/ski/booklet/osm_resort_client.dart';
 import 'package:openstrap_edge/takt/stripe/stripe.dart';
+import 'package:openstrap_edge/ui2/grammar.dart' show SubTabs;
 
 import 'support/booklet_digits.dart';
 import 'support/booklet_sample.dart';
@@ -111,6 +113,37 @@ void main() {
         find.descendant(
             of: _row('p1'), matching: find.textContaining('27.12.2026')),
         findsOneWidget);
+  });
+
+  testWidgets('A5: gewählte Saison bleibt, wenn ihr letzter Haken wegfällt',
+      (t) async {
+    _size(t, const Size(390, 1600));
+    final d = sampleData();
+    final hand = BookletOverride(
+      kind: BookletKind.piste,
+      itemId: d.resort.pistes.first.id,
+      season: const SkiSeason(2021),
+      state: OverrideState.checked,
+      updatedMs: DateTime(2026, 12, 28).millisecondsSinceEpoch,
+    );
+    final h = _Host(BookletData(d.resort, d.checkins, [hand]));
+    await t.pumpWidget(_app(h.view));
+    await _chip(t, 'booklet-seasons', '2021/22');
+    h.data.value = BookletData(d.resort, d.checkins, const []);
+    await t.pumpAndSettle();
+    final tabs = t.widget<SubTabs>(find.byKey(const ValueKey('booklet-seasons')));
+    expect(tabs.items[tabs.index], '2021/22');
+    await _tab(t, 1);
+    await t.tap(find.byKey(const ValueKey('booklet-tick-p10')));
+    expect(h.calls.last, 'toggle p10 2021/22');
+  });
+
+  test('A6: Prozent wird abgerundet, aber nicht verrechnet', () {
+    const t = BookletText(true, null);
+    expect(t.percent(29 / 50), '58 %');
+    expect(t.percent(29 / 100), '29 %');
+    expect(t.percent(99 / 100.5), '98 %');
+    expect(t.percent(1), '100 %');
   });
 
   testWidgets('A6: Pistenliste filtert nach Stand, Farbe und Suchtext',

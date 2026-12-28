@@ -59,7 +59,9 @@ class BookletText {
     return '${displayFixed(v, v < 10 ? 1 : 0)} ${units?.distanceUnit ?? 'km'}';
   }
 
-  String percent(double f) => '${(f * 100).floor()} %';
+  /// Abgerundet, damit 100 % erst bei der letzten Piste stehen. Der winzige
+  /// Zuschlag fängt Rechenfehler ab: 29 von 50 sind 58 %, nicht 57 %.
+  String percent(double f) => '${(f * 100 + 1e-9).floor()} %';
 
   // ── Namen ────────────────────────────────────────────────────────────────
 
@@ -128,15 +130,22 @@ class BookletText {
   String get ridesTitle => _('Fahrten', 'Rides');
   String get noTiming => _('Keine Zeitmessung möglich', 'Timing not possible');
   String get noTimingWhy => _(
-      'Diese Piste ist zu kurz, hat Varianten oder eine Lücke in der Karte. '
+      'Diese Piste ist zu kurz oder hat eine Lücke in der Karte. '
           'Tempo und Haken gibt es trotzdem.',
-      'This run is too short, has variants or a gap in the map. '
+      'This run is too short or has a gap in the map. '
           'Speed and ticks still work.');
-  String get noTimeYet => _(
-      'Noch keine Zeit. Sie zählt, wenn du die Piste in einem Zug von oben '
-          'bis unten fährst. Stehenbleiben zählt mit.',
-      'No time yet. It counts when you ride the run from top to bottom in '
-          'one go. Stops are included.');
+
+  /// [variants]: Die Piste verzweigt sich, gemessen wird auf dem Hauptweg.
+  String noTimeYet({bool variants = false}) =>
+      _(
+          'Noch keine Zeit. Sie zählt, wenn du die Piste in einem Zug von oben '
+              'bis unten fährst. Stehenbleiben zählt mit.',
+          'No time yet. It counts when you ride the run from top to bottom in '
+              'one go. Stops are included.') +
+      (variants
+          ? _(' Bei Varianten wird der längste Weg gestoppt.',
+              ' With variants, the longest way is timed.')
+          : '');
   String get best => _('Bestzeit', 'Best');
   String get noTime => _('ohne Zeit', 'no time');
   String get manualNote => _(

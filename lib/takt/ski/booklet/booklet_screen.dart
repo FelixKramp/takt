@@ -328,7 +328,10 @@ class _BookletViewState extends State<BookletView> {
           final g = d.progress(_season);
           final seasons = <SkiSeason?>[
             _current,
-            for (final s in d.seasons)
+            // Die gewählte Saison bleibt stehen, auch wenn gerade ihr
+            // letzter Haken verschwunden ist.
+            for (final s in ({...d.seasons, ?_season}.toList()
+              ..sort((a, b) => b.compareTo(a))))
               if (s != _current) s,
             null,
           ];
@@ -349,7 +352,7 @@ class _BookletViewState extends State<BookletView> {
                 ),
                 SubTabs(
                   [for (final s in seasons) s?.label ?? t.allTime],
-                  seasons.indexOf(_season).clamp(0, seasons.length - 1),
+                  seasons.indexOf(_season),
                   (i) => setState(() => _season = seasons[i]),
                   key: const ValueKey('booklet-seasons'),
                   color: Pult.orange,

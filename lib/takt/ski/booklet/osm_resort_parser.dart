@@ -427,7 +427,7 @@ ResortPiste _piste(
   final paths = _paths(ways, strict: false);
   final main = len(paths.first);
   final strict = _paths(ways, strict: true).first;
-  final timed = len(strict) >= total * 0.8 && len(strict) * 0.9 >= kMinTimedM
+  final timed = len(strict) >= main * 0.8 && len(strict) * 0.9 >= kMinTimedM
       ? simplify([for (final i in strict) ...ways[i].line], 4)
       : null;
   return ResortPiste(
@@ -440,8 +440,8 @@ ResortPiste _piste(
     lengthM: total,
     lines: [for (final w in ways) simplify(w.line, 4)],
     paths: [
-      for (final p in paths.take(6))
-        if (len(p) >= main * 0.6) p,
+      for (final p in paths.take(12))
+        if (len(p) >= main * 0.75) p,
     ],
     timedLine: timed,
   );

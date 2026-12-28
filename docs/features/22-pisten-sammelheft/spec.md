@@ -29,7 +29,7 @@ Ein offline-fähiges **Pisten- & Lift-Sammelheft** für beliebige Skigebiete wel
 - **Ausgangslage:** Mindestens ein Skigebiet ist geladen und es existieren gespeicherte Ski-/Snowboard-Sessions mit GPS-Punkten (neu oder älter).
 - **Handlung:** Eine Ski-/Snowboard-Session wird beendet, ein neues Skigebiet wird geladen oder der Nutzer tippt „Abgleichen“.
 - **Erwartetes Ergebnis:**
-  - Jede Abfahrt wird gegen die Pisten des Gebiets geprüft: Eine Piste gilt als automatisch befahren, wenn mindestens **60 %** ihrer Länge innerhalb eines Korridors von `≤ 35 m` in Abfahrtsrichtung abgedeckt wurden (bloßes Kreuzen zählt nicht).
+  - Jede Abfahrt wird gegen die Pisten des Gebiets geprüft: Eine Piste gilt als automatisch befahren, wenn mindestens **75 %** ihres Hauptwegs innerhalb eines Korridors von `≤ 35 m` in Abfahrtsrichtung abgedeckt wurden (bloßes Kreuzen zählt nicht). **Hauptweg** ist der längste durchgehende Weg von oben nach unten. Wer eine Variante nimmt, sammelt dort genauso Meter, das Maß bleibt der Hauptweg. *(Geändert am 28.12.2026 mit Freigabe, vorher 60 % der Pistenlänge.)*
   - Jede Liftfahrt wird gegen die Lifte des Gebiets geprüft: Ein Lift gilt als automatisch genutzt, wenn mindestens **60 %** seiner Länge innerhalb `≤ 40 m` aufwärts abgedeckt wurden.
   - Gespeichert werden pro Befahrung: Piste/Lift, Session, Zeitstempel (Start), Skisaison und (bei Pisten) gemessenes Top-Speed auf dieser Piste.
   - Der Abgleich ist **idempotent**: Wiederholtes Abgleichen derselben Sessions erzeugt keine doppelten Einträge.
@@ -72,10 +72,10 @@ Ein offline-fähiges **Pisten- & Lift-Sammelheft** für beliebige Skigebiete wel
 - **Handlung:** Abgleich nach einem Skitag oder rückwirkend; Nutzer öffnet Pisten-Liste, Pisten-Detail oder Ski-Zusammenfassung.
 - **Erwartetes Ergebnis:**
   - **Feste Messstrecke:** Gemessen wird zwischen einer festen Start- und Ziellinie, jeweils 5 % der Pistenlänge vom Anfang und Ende eingerückt. So sind alle Fahrten derselben Piste vergleichbar, auch wenn man oben seitlich einfährt.
-  - **Nur ganze Fahrten:** Eine Zeit entsteht nur, wenn in *einer* Abfahrt beide Linien in Abfahrtsrichtung überquert und mindestens **90 %** der Messstrecke abgedeckt wurden. Ab 60 % bleibt es beim Haken ohne Zeit.
+  - **Nur ganze Fahrten:** Eine Zeit entsteht nur, wenn in *einer* Abfahrt beide Linien in Abfahrtsrichtung überquert und mindestens **90 %** der Messstrecke abgedeckt wurden. Ab 75 % (A3) bleibt es beim Haken ohne Zeit.
   - **Stopps zählen mit** (Zeit läuft wie bei einem Rennen von Linie zu Linie).
   - **Keine Zeit bei Lücken:** Fehlen GPS-Punkte über mehr als 10 Sekunden *und* mehr als 60 m Weg, oder wurde die Aufzeichnung auf der Messstrecke pausiert, gibt es keine Zeit. Stehenbleiben ohne neue Punkte ist keine Lücke.
-  - **Verzweigte Pisten:** Hat eine Piste Varianten oder Lücken in der Karte, zählt nur die längste durchgehende Linie, sofern sie mindestens 80 % der Pistenlänge ausmacht; sonst steht im Detail „Keine Zeitmessung möglich“. Unter 200 m Messstrecke wird nicht gestoppt.
+  - **Verzweigte Pisten:** Hat eine Piste Varianten, wird auf dem Hauptweg gemessen. Hat die Karte Lücken, zählt nur die längste durchgehende Linie, sofern sie mindestens 80 % des Hauptwegs ausmacht; sonst steht im Detail „Keine Zeitmessung möglich“. *(Geändert am 28.12.2026 mit Freigabe, vorher 80 % der Länge samt Varianten.)* Unter 200 m Messstrecke wird nicht gestoppt.
   - **Anzeige:** Bestzeit in Minuten und Sekunden (auf ganze Sekunden, weil GPS sekündlich misst) in Liste und Detail; im Detail zusätzlich alle gestoppten Fahrten mit Datum und Abstand zur Bestzeit. In der Ski-Zusammenfassung wird eine an diesem Tag gefahrene neue Bestzeit markiert, aber erst ab der zweiten gestoppten Fahrt derselben Piste.
   - Manuelle Haken haben nie eine Zeit; ein ignorierter Auto-Treffer (A4) fällt aus der Bestzeit heraus. Lifte haben keine Bestzeit.
   - Aktualisiert ein neuer Kartenstand den Pistenverlauf, werden die Zeiten aus den gespeicherten GPS-Spuren neu berechnet, damit alle zur selben Messstrecke gehören.

@@ -479,7 +479,9 @@ class BookletDetailSheet extends StatelessWidget {
               StatusCard(t.noTiming, t.noTimingWhy, icon: LucideIcons.timerOff),
             ] else if (i is ResortPiste && best == null) ...[
               const SizedBox(height: S.x4),
-              StatusCard(t.bestTime, t.noTimeYet, icon: LucideIcons.timer),
+              StatusCard(
+                  t.bestTime, t.noTimeYet(variants: i.paths.length > 1),
+                  icon: LucideIcons.timer),
             ],
             if (g.rides.isNotEmpty) ...[
               const SizedBox(height: S.x5),

@@ -71,11 +71,48 @@ void main() {
     expect(hit.season, const SkiSeason(2026));
   });
 
-  test('A3: 60 % reichen, 50 % nicht', () {
+  test('A3: 75 % der Piste reichen, 70 % nicht', () {
     final r = _resort([_piste('p1', [_down])]);
+    List<BookletCheckin> share(double f) => _match(
+        r, ride([(0, 1500), (0, 1500 * (1 - f))], startMs: _t0, noise: 1));
+    expect(share(.77), hasLength(1));
+    expect(share(.70), isEmpty);
+  });
+
+  test('A3: ein Lift zählt ab 60 %', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    List<BookletCheckin> share(double f) => _match(
+        r,
+        ride([(300, 0), (300, 1500 * f)],
+            startMs: _t0, speed: 5, altTop: 1500, altEnd: 1500 + 400 * f));
+    expect(share(.63), hasLength(1));
+    expect(share(.55), isEmpty);
+  });
+
+  test('A3: bei Varianten ist der Hauptweg das Maß', () {
+    // Hauptweg 1500 m, daneben eine Variante der oberen 600 m und eine kurze
+    // Abzweigung von oben.
+    final r = _resort([
+      _piste('p1', [
+        [(0.0, 1500.0), (0.0, 900.0)],
+        [(0.0, 900.0), (0.0, 0.0)],
+        [(0.0, 1500.0), (150.0, 1200.0), (0.0, 900.0)],
+        [(0.0, 1500.0), (-400.0, 1100.0)],
+      ], paths: [
+        [2, 1],
+        [0, 1],
+      ], timed: false),
+    ]);
+    expect(_match(r, ride(_down, startMs: _t0)), hasLength(1));
     expect(
-        _match(r, ride([(0, 1500), (0, 520)], startMs: _t0)), hasLength(1));
-    expect(_match(r, ride([(0, 1500), (0, 760)], startMs: _t0)), isEmpty);
+        _match(
+            r,
+            ride([(0, 1500), (150, 1200), (0, 900), (0, 0)], startMs: _t0)),
+        hasLength(1));
+    expect(_match(r, ride([(0, 1500), (0, 600)], startMs: _t0)), isEmpty,
+        reason: '900 von rund 1570 m');
+    expect(_match(r, ride([(0, 1500), (-400, 1100)], startMs: _t0)), isEmpty,
+        reason: 'nur die Abzweigung');
   });
 
   test('A3: Kreuzen und danebenfahren zählt nicht', () {
@@ -113,6 +150,104 @@ void main() {
         [(BookletKind.lift, 'l1'), (BookletKind.lift, 'l2')]);
     expect(c.first.maxSpeedMps, isNull);
     expect(c.first.durationMs, isNull);
+  });
+
+  /// Liftfahrt mit Halt bei [stopAt] der Strecke. [points]: Kommen im Stand
+  /// weiter GPS-Punkte?
+  List<RoutePoint> liftWithStop(double stopAt, int stopSec,
+      {bool points = true, double altNoise = 0}) {
+    final y = 1500 * stopAt, h = 1500 + 400 * stopAt;
+    final rnd = math.Random(4);
+    return [
+      for (final p in chainRides([
+        (t) => ride([(300, 0), (300, y)],
+            startMs: t, speed: 5, altTop: 1500, altEnd: h),
+        if (points)
+          (t) => [
+                for (var i = 0; i < stopSec; i++)
+                  ...ride([(300, y), (300, y)],
+                          startMs: t + i * 1000, altTop: h, altEnd: h, seed: i)
+                      .take(1),
+              ],
+        (t) => ride([(300, y), (300, 1500)],
+            startMs: t, speed: 5, altTop: h, altEnd: 1900),
+      ], _t0, gapSec: points ? 1 : stopSec))
+        RoutePoint(
+          seq: p.seq,
+          tsMs: p.tsMs,
+          lat: p.lat,
+          lng: p.lng,
+          accuracy: p.accuracy,
+          speed: p.speed,
+          alt: p.alt! + (rnd.nextDouble() - .5) * 2 * altNoise,
+        ),
+    ];
+  }
+
+  test('A3: Lift, der unterwegs stehen bleibt, bekommt seinen Haken', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    for (final at in [.2, .4, .5, .6, .8]) {
+      for (final sec in [30, 60, 300]) {
+        for (final points in [true, false]) {
+          expect(_match(r, liftWithStop(at, sec, points: points)), hasLength(1),
+              reason: '$sec s Halt bei $at, Punkte im Stand: $points');
+        }
+      }
+    }
+  });
+
+  test('A3: GPS-Ausfall in der Gondel kostet den Haken nicht', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    for (final from in [20, 100, 180]) {
+      final pts = [
+        for (final p in ride(_liftUp,
+            startMs: _t0, speed: 5, altTop: 1500, altEnd: 1900))
+          if (p.tsMs < _t0 + from * 1000 || p.tsMs > _t0 + (from + 100) * 1000)
+            p,
+      ];
+      expect(_match(r, pts), hasLength(1), reason: '100 s ab Sekunde $from');
+    }
+  });
+
+  test('A3: zweimal derselbe Lift sind zwei Liftfahrten', () {
+    final r = _resort([], [_lift('l1', _liftUp)]);
+    List<RoutePoint> up(int t) =>
+        ride(_liftUp, startMs: t, speed: 5, altTop: 1500, altEnd: 1900);
+    final pts = chainRides([
+      up,
+      (t) => ride(_down, startMs: t, altTop: 1900, altEnd: 1500),
+      up,
+    ], _t0);
+    expect(_match(r, pts).map((e) => e.runIndex), [1, 2]);
+  });
+
+  test('A3: drei Runden am Übungshang sind drei Fahrten', () {
+    const hang = [(0.0, 250.0), (0.0, 0.0)];
+    final r = _resort([_piste('p1', [hang])]);
+    final pts = chainRides([
+      for (var i = 0; i < 3; i++) ...[
+        (t) => ride([(60, 0), (60, 250)],
+            startMs: t, speed: 2.5, altTop: 1500, altEnd: 1530, seed: i),
+        (t) => ride(hang,
+            startMs: t, speed: 7, altTop: 1530, altEnd: 1500, seed: i + 9),
+      ],
+    ], _t0, gapSec: 20);
+    expect(_match(r, pts), hasLength(3));
+  });
+
+  test('A3: ein Gegenanstieg teilt die Piste nicht', () {
+    const lang = [(0.0, 2000.0), (0.0, 0.0)];
+    final r = _resort([_piste('p1', [lang])]);
+    final pts = chainRides([
+      (t) => ride([(0, 2000), (0, 1500)],
+          startMs: t, altTop: 1900, altEnd: 1800),
+      (t) => ride([(0, 1500), (0, 1380)],
+          startMs: t, speed: 2, altTop: 1800, altEnd: 1816),
+      (t) => ride([(0, 1380), (0, 0)],
+          startMs: t, altTop: 1816, altEnd: 1500),
+    ], _t0, gapSec: 1);
+    expect(_match(r, pts), hasLength(1));
+    expect(_match(r, pts).single.durationMs, isNotNull);
   });
 
   test('A3: Abfahrt neben dem Lift hakt den Lift nicht ab', () {
@@ -269,7 +404,7 @@ void main() {
       expect(
           _match(
               r,
-              ride([(0, 1500), (0, 1000), (200, 850), (200, 700), (0, 550), (0, 0)],
+              ride([(0, 1500), (0, 1000), (150, 900), (150, 800), (0, 700), (0, 0)],
                   startMs: _t0)).single.durationMs,
           isNull,
           reason: 'mittendrin über 10 % neben der Piste');
@@ -294,6 +429,30 @@ void main() {
       ], _t0, gapSec: 45);
       final c = _match(r, pts);
       expect(c.single.durationMs! / 1000, closeTo(1350 / 14 + 45, 3));
+    });
+
+    test('A9: ein Halt gleich hinter der Startlinie zählt mit', () {
+      // Startlinie bei y = 1425. 120 s Stand 4 m dahinter, das GPS zittert.
+      for (var seed = 1; seed <= 8; seed++) {
+        final pts = chainRides([
+          (t) => ride([(0, 1500), (0, 1421)], startMs: t, altEnd: 1990),
+          (t) => [
+                for (var i = 0; i < 120; i++)
+                  ...ride([(0, 1421), (0, 1421)],
+                          startMs: t + i * 1000,
+                          altTop: 1990,
+                          altEnd: 1990,
+                          noise: 9,
+                          seed: seed * 1000 + i)
+                      .take(1),
+              ],
+          (t) => ride([(0, 1421), (0, 0)],
+              startMs: t, altTop: 1990, altEnd: 1800),
+        ], _t0, gapSec: 1);
+        expect(_match(r, pts).single.durationMs! / 1000,
+            closeTo(1350 / 12 + 120, 6),
+            reason: 'Zittern $seed');
+      }
     });
 
     test('A9: Pause der Aufzeichnung auf der Messstrecke verhindert die Zeit',

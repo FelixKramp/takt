@@ -901,6 +901,11 @@ class WorkoutController {
             'end_ts': finalEndTs,
             'end_ts_fabricated': hadRealEnd ? (row['end_ts_fabricated'] ?? 0) : 1,
           });
+          // TAKT (Feature 22): auch ein so beendeter Skitag kommt ins Heft.
+          if (isSkiSport(row['type'] as String?)) {
+            unawaited(BookletStore.matchSession(row['id'] as String? ?? '')
+                .catchError((Object _) {}));
+          }
           // Never resumed, so its tally snapshot (if any) is now orphaned.
           unawaited(LocalDb.deleteLiveWorkoutTally(row['id'] as String? ?? ''));
           await _dismissSupersededSuggestions(

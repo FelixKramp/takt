@@ -1,4 +1,6 @@
 // Feature 22 – Speichern, rückwirkend abgleichen, Löschen (A1, A3, A4, A8, A9).
+import 'dart:io';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_edge/data/recent_slice.dart';
@@ -187,13 +189,42 @@ void main() {
     expect(await BookletStore.overrides(r.id), isEmpty);
   });
 
-  test('A3: Sportart nachträglich geändert → Treffer verschwinden', () async {
+  test('A3: Sportart nachträglich geändert → Treffer zählen sofort nicht mehr',
+      () async {
     await _session('s1', DateTime(2026, 12, 26, 10));
     await BookletStore.install(_resort());
     expect(await _checkins(), isNotEmpty);
-    await (await LocalDb.instance).update('sessions', {'type': 'running'});
+    await LocalDb.setSessionType('s1', 'running');
+    expect(await _checkins(), isEmpty, reason: 'ohne neuen Abgleich');
+    expect(await BookletStore.sessionDay('s1'), isEmpty);
+    // Zurück auf Snowboard: alles wieder da.
+    await LocalDb.setSessionType('s1', 'snowboarding');
+    expect(await _checkins(), hasLength(2));
+    await LocalDb.setSessionType('s1', 'running');
     await BookletStore.matchAll();
-    expect(await _checkins(), isEmpty);
+    await LocalDb.setSessionType('s1', 'skiing');
+    expect(await _checkins(), isEmpty, reason: 'der Abgleich räumt auf');
+  });
+
+  test('A4: „Alle Zeiten“ aus und wieder an behält Handhaken jeder Saison',
+      () async {
+    final r = _resort(), p = r.pistes.single;
+    await BookletStore.install(r);
+    final now = DateTime(2026, 12, 28);
+    const old = [SkiSeason(2023), SkiSeason(2024)];
+    for (final s in old) {
+      await BookletStore.toggle(r, p, s, now: now);
+    }
+    Future<ItemProgress> at(SkiSeason? s) async =>
+        (await BookletStore.progress(r, season: s)).of(p);
+    await BookletStore.toggle(r, p, null, now: now);
+    expect((await at(null)).done, isFalse);
+    expect((await at(null)).hiddenRides, 0);
+    await BookletStore.toggle(r, p, null, now: now);
+    for (final s in old) {
+      expect((await at(s)).manual, isTrue, reason: s.label);
+    }
+    expect((await at(const SkiSeason(2026))).done, isFalse);
   });
 
   test('A3: Abgleich läuft auch im Hintergrund-Isolate', () async {
@@ -288,6 +319,59 @@ void main() {
     expect(await _checkins(), hasLength(2));
     expect((await BookletStore.overrides(r.id)).single.state,
         OverrideState.checked);
+  });
+
+  test('A9: nach einem Backup gehören alle Zeiten zur selben Messstrecke',
+      () async {
+    await _session('s1', DateTime(2026, 12, 26, 10));
+    await BookletStore.install(_resort());
+    final file = path.join(await databaseFactory.getDatabasesPath(),
+        'takt_ski_booklet_backup2.db');
+    await databaseFactory.deleteDatabase(file);
+    await (await LocalDb.instance).execute('VACUUM INTO ?', [file]);
+    await LocalDb.wipeAll();
+    // Neuerer Kartenstand: nur noch die halbe Piste, dazu ein neuer Skitag.
+    final half = lineOf([(0, 1500), (0, 750)]);
+    final b = _resort();
+    await BookletStore.install(SkiResort(
+      id: b.id,
+      name: b.name,
+      box: b.box,
+      isArea: true,
+      pistes: [
+        ResortPiste(
+          id: 'p1',
+          ref: '1',
+          name: 'Süd',
+          difficulty: PisteDifficulty.red,
+          lengthM: 750,
+          lines: [half],
+          paths: const [
+            [0],
+          ],
+          timedLine: half,
+        ),
+      ],
+      lifts: const [],
+      updatedMs: 2,
+    ));
+    await _session('s2', DateTime(2026, 12, 27, 10));
+    await BookletStore.matchSession('s2');
+    await LocalDb.importFromDbFile(file);
+    await BookletStore.matchAll();
+    final c = await _checkins();
+    expect(c.map((e) => e.sessionId).toSet(), {'s1', 's2'});
+    for (final e in c) {
+      expect(e.durationMs! / 1000, closeTo(675 / 12, 1.5), reason: e.sessionId);
+    }
+  });
+
+  test('A9: Einspielen eines Backups stößt den Abgleich an', () {
+    final src = File('lib/state/app_state.dart').readAsStringSync();
+    final at = src.indexOf('Future<int> importEdgeBackup(');
+    final body = src.substring(at, src.indexOf('return counts', at));
+    expect(body.indexOf('BookletStore.matchAll('),
+        greaterThan(body.indexOf('LocalDb.importFromDbFile(')));
   });
 
   test('A8: ein Fehlerbericht enthält nichts aus dem Sammelheft', () {

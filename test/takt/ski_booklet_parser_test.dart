@@ -184,13 +184,14 @@ void main() {
     expect(gap.timedLine, isNull);
     expect(gap.paths.first, [0, 1], reason: 'für den Haken zählt beides');
 
-    // Zwei gleich lange Varianten: keine eindeutige Strecke.
+    // Varianten machen den Hauptweg nicht kürzer: Gestoppt wird auf ihm.
     final fork = _resort([
       piste(11, [(0, 1000), (0, 0)], ref: '1'),
       piste(12, [(0, 1000), (200, 500), (0, 0)], ref: '1'),
     ]).pistes.single;
-    expect(fork.timedLine, isNull);
     expect(fork.paths, hasLength(2));
+    expect(fork.lengthM, closeTo(2077, 8));
+    expect(lineLength(fork.timedLine!), closeTo(1077, 8));
 
     // Unter 200 m Messstrecke wird nicht gestoppt.
     final short = _resort([

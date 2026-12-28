@@ -18,7 +18,10 @@ import 'geo_line.dart';
 
 const double kPisteCorridorM = 35;
 const double kLiftCorridorM = 40;
-const double kMinCoverage = 0.6;
+
+/// So viel vom Hauptweg einer Piste bzw. von einem Lift muss gefahren sein.
+const double kMinPisteCoverage = 0.75;
+const double kMinLiftCoverage = 0.6;
 
 /// Start- und Ziellinie der Zeitmessung als Anteil der Messlinie (A9).
 const double kTimeGateFrom = 0.05, kTimeGateTo = 0.95;
@@ -26,8 +29,12 @@ const double kMinTimedCoverage = 0.9;
 
 /// Größte Lücke in der Spur, die noch als Strecke gilt.
 const double _kMaxPisteGapM = 200;
+const int _kMaxPisteGapMs = 60000;
+
+/// Lifte fahren geradeaus und lassen sich unterwegs nicht verlassen. In der
+/// Gondel fällt das GPS gern länger aus.
 const double _kMaxLiftGapM = 600;
-const int _kMaxGapMs = 60000;
+const int _kMaxLiftGapMs = 180000;
 
 /// So lang ragt ein Abschnitt in den benachbarten hinein: Die Erkennung
 /// von Abfahrt und Lift braucht am Übergang ein paar Sekunden.
@@ -53,8 +60,9 @@ List<BookletCheckin> matchSession({
   final out = <BookletCheckin>[];
 
   for (final leg in legs) {
-    final samples = track.resample(
-        leg.start, leg.end, leg.lift ? _kMaxLiftGapM : _kMaxPisteGapM);
+    final samples = leg.lift
+        ? track.resample(leg.start, leg.end, _kMaxLiftGapM, _kMaxLiftGapMs)
+        : track.resample(leg.start, leg.end, _kMaxPisteGapM, _kMaxPisteGapMs);
     if (samples.length < 2) continue;
     if (leg.lift) {
       for (final l in resort.lifts) {
@@ -99,23 +107,31 @@ class _Leg {
 /// Zerlegt den Tag in Liftfahrten und Abfahrten. Eine Abfahrt reicht von
 /// Lift zu Lift: Eine Rast auf halber Strecke teilt sie nicht. Wurde ein Lift
 /// nicht erkannt, trennt der Höhengewinn zwischen zwei Abfahrten.
+///
+/// Umgekehrt gehört alles zwischen zwei Abfahrten zu einer Bergfahrt: Bleibt
+/// der Lift stehen, zerfällt er sonst in Stücke, die einzeln zu kurz sind.
+/// Zwei Lifte hintereinander stecken dann im selben Abschnitt, jeder wird
+/// trotzdem für sich an seiner Linie geprüft.
 List<_Leg> _legs(SkiAnalysis ski, List<RoutePoint> pts) {
   final out = <_Leg>[];
-  _Leg? open;
+  _Leg? down, up;
   var lastAlt = 0.0;
-  var downs = 0, lifts = 0;
+  var downs = 0, ups = 0, lastEnd = 0;
   for (final s in ski.segments) {
     if (s.kind == SkiSegmentKind.lift) {
-      open = null;
-      out.add(_Leg(true, ++lifts, s.startPointIndex, s.endPointIndex));
+      down = null;
+      if (up == null) out.add(up = _Leg(true, ++ups, lastEnd, pts.length - 1));
     } else if (s.kind == SkiSegmentKind.downhill && s.runIndex != null) {
       final run = ski.runs[s.runIndex! - 1];
-      if (open != null && run.startAltM < lastAlt + 25) {
-        open.end = s.endPointIndex;
+      up?.end = s.startPointIndex;
+      up = null;
+      if (down != null && run.startAltM < lastAlt + 25) {
+        down.end = s.endPointIndex;
       } else {
-        out.add(open = _Leg(false, ++downs, s.startPointIndex, s.endPointIndex));
+        out.add(down = _Leg(false, ++downs, s.startPointIndex, s.endPointIndex));
       }
       lastAlt = run.endAltM;
+      lastEnd = s.endPointIndex;
     }
   }
   for (final l in out) {
@@ -159,7 +175,7 @@ class _Track {
     return math.sqrt(dx * dx + dy * dy);
   }
 
-  List<_Sample> resample(int start, int end, double maxGapM) {
+  List<_Sample> resample(int start, int end, double maxGapM, int maxGapMs) {
     final out = <_Sample>[
       _Sample(xs[start], ys[start], pts[start].tsMs.toDouble(), start, -1),
     ];
@@ -168,7 +184,7 @@ class _Track {
       if (dt <= 0) continue;
       final d = dist(i - 1, i);
       // Im Stand kommen keine Punkte: lange Zeit bei wenig Weg ist keine Lücke.
-      if (d > maxGapM || (dt > _kMaxGapMs && d > 60)) {
+      if (d > maxGapM || (dt > maxGapMs && d > 60)) {
         out.add(_Sample(xs[i], ys[i], pts[i].tsMs.toDouble(), i, -1));
         continue;
       }
@@ -270,20 +286,19 @@ _Cover _cover(MeterLine line, List<_Sample> samples, double corridor) {
   return c;
 }
 
-/// Anteil des Wegs, der abgedeckt ist: über einen der durchgehenden Wege oder
-/// über alle Teilstücke zusammen.
+/// Abgedeckter Weg im Verhältnis zum Hauptweg ([paths] beginnt mit ihm). Es
+/// zählt der beste durchgehende Weg, also auch eine Variante; der Hauptweg
+/// bleibt aber das Maß, damit eine kurze Variante allein nicht reicht. Oder
+/// alle Teilstücke zusammen im Verhältnis zur Gesamtlänge.
 double _share(
     List<List<int>> paths, List<double> lengths, double Function(int) hit) {
-  var best = 0.0;
-  for (final p in [...paths, [for (var i = 0; i < lengths.length; i++) i]]) {
-    var len = 0.0, got = 0.0;
-    for (final i in p) {
-      len += lengths[i];
-      got += hit(i);
-    }
-    if (len > 0) best = math.max(best, got / len);
-  }
-  return best;
+  double len(Iterable<int> p) => p.fold(0, (a, i) => a + lengths[i]);
+  double got(Iterable<int> p) => p.fold(0, (a, i) => a + hit(i));
+  final all = [for (var i = 0; i < lengths.length; i++) i];
+  final main = len(paths.first), total = len(all);
+  if (main <= 0) return 0;
+  return paths.fold(
+      got(all) / total, (best, p) => math.max(best, got(p) / main));
 }
 
 double? _altAt(_Track t, int point) => t.profile[point].altM;
@@ -298,9 +313,9 @@ double? _altAt(_Track t, int point) => t.profile[point].altM;
   final lengths = [for (final l in lines) l.length];
   var back = false;
   if (_share(p.paths, lengths, (i) => cover[i].forward.covered()) <
-      kMinCoverage) {
+      kMinPisteCoverage) {
     if (_share(p.paths, lengths, (i) => cover[i].backward.covered()) <
-        kMinCoverage) {
+        kMinPisteCoverage) {
       return null;
     }
     back = true;
@@ -349,7 +364,7 @@ int? _matchLift(
   for (final back in [false, true]) {
     final share = _share([all], lengths,
         (i) => (back ? cover[i].backward : cover[i].forward).covered());
-    if (share < kMinCoverage) continue;
+    if (share < kMinLiftCoverage) continue;
     int? first, last;
     for (final c in cover) {
       final a = back ? c.firstB : c.firstF, b = back ? c.lastB : c.lastF;
@@ -378,6 +393,10 @@ int? _time(ResortPiste p, List<_Sample> samples, _Track track,
     // Bei verkehrt herum gezeichneter Linie laufen die Tore andersherum.
     final from = len * kTimeGateFrom, to = len * kTimeGateTo;
     final bins = _Bins(len);
+    // Wer gleich hinter der Startlinie steht, zittert im GPS darüber hin und
+    // her. Neu gestartet wird erst, wenn man wirklich wieder oben war.
+    final rearm = from - math.min(15, from / 2);
+    var ready = true;
     double? start;
     double cross(int i, double a, double b, double gate) {
       final t0 = samples[i - 1].tMs, t1 = samples[i].tMs;
@@ -386,9 +405,11 @@ int? _time(ResortPiste p, List<_Sample> samples, _Track track,
 
     _follow(line, samples, kPisteCorridorM, (i, sa, sb) {
       final a = back ? len - sa : sa, b = back ? len - sb : sb;
+      if (math.min(a, b) <= rearm || a > from + 50) ready = true;
       if (b <= a) return;
-      if (a < from && b >= from) {
+      if (a < from && b >= from && (ready || start == null)) {
         start = cross(i, a, b, from);
+        ready = false;
         bins.clear();
       }
       if (start == null) return;

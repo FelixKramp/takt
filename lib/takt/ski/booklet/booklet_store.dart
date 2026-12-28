@@ -134,10 +134,16 @@ abstract final class BookletStore {
         : BookletData(r, await checkins(resortId), await overrides(resortId));
   }
 
+  /// Treffer aus Skitagen. Wurde die Sportart nachträglich geändert, zählt der
+  /// Tag sofort nicht mehr, auch bevor ein Abgleich aufräumt.
   static Future<List<BookletCheckin>> checkins(String resortId) async => [
-        for (final r in await (await LocalDb.instance).query(_kCheckins,
-            where: 'resort_id = ?', whereArgs: [resortId], orderBy: 'ts_ms'))
-          if (_kind(r['item_kind']) case final kind?)
+        for (final r in await (await LocalDb.instance).rawQuery(
+            'SELECT c.*, s.type AS sport FROM $_kCheckins c '
+            'JOIN sessions s ON s.id = c.session_id '
+            'WHERE c.resort_id = ? ORDER BY c.ts_ms',
+            [resortId]))
+          if ((_kind(r['item_kind']), isSkiSport(r['sport'] as String?))
+              case (final kind?, true))
             BookletCheckin(
               kind: kind,
               itemId: r['item_id'] as String,
@@ -322,7 +328,8 @@ abstract final class BookletStore {
   ///
   /// Offen → von Hand abgehakt. Von Hand abgehakt → wieder offen. Per GPS
   /// erkannt → ausgeblendet. Ausgeblendet → die erkannten Fahrten zählen
-  /// wieder.
+  /// wieder. Über „Alle Zeiten" entfernte Handhaken merkt sich das Heft als
+  /// ausgeblendet, damit ein zweiter Tipp jeden in seine Saison zurückholt.
   static Future<void> toggle(
     SkiResort r,
     BookletItem item,
@@ -350,14 +357,18 @@ abstract final class BookletStore {
         final next = <SkiSeason, OverrideState?>{};
         if (p.done) {
           for (final o in own) {
-            if (o.state == OverrideState.checked) next[o.season] = null;
+            if (o.state == OverrideState.checked) {
+              next[o.season] = season == null ? OverrideState.dismissed : null;
+            }
           }
           for (final s in hit) {
             next[s] = OverrideState.dismissed;
           }
-        } else if (p.hiddenRides > 0) {
+        } else if (p.hiddenRides > 0 || (season == null && own.isNotEmpty)) {
           for (final o in own) {
-            next[o.season] = null;
+            next[o.season] = season != null || hit.contains(o.season)
+                ? null
+                : OverrideState.checked;
           }
         } else {
           next[season ?? SkiSeason.of(at)] = OverrideState.checked;
