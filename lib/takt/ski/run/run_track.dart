@@ -3,8 +3,10 @@
 
 import 'dart:math' as math;
 
-import '../booklet/booklet_models.dart' show GeoPt, geoDist;
-import '../booklet/piste_matcher.dart' show kTurnM;
+import '../booklet/booklet_models.dart'
+    show BookletCheckin, GeoPt, ResortPiste, geoDist;
+import '../booklet/geo_line.dart';
+import '../booklet/piste_matcher.dart' show kPisteCorridorM, kTurnM;
 import '../ski_analyzer.dart' show skiSlopeWindows;
 import '../ski_models.dart';
 
@@ -237,14 +239,39 @@ SkiRun? runForRide(SkiAnalysis day, int tsMs, int? durationMs) {
   }
   final next = day.runs.where((r) => r.startTsMs >= end).firstOrNull;
   if (best != null || next == null) return best;
+  return _climbs(day, tsMs, next) ? null : next;
+}
+
+/// Ging es zwischen der Uhrzeit und dem Start von [run] wieder bergauf?
+bool _climbs(SkiAnalysis day, int tsMs, SkiRun run) {
   var high = double.negativeInfinity;
-  for (var i = next.startPointIndex;
+  for (var i = run.startPointIndex;
       i >= 0 && day.profile[i].tsMs >= tsMs;
       i--) {
     final a = day.profile[i].altM;
-    if (a == null) return null;
+    if (a == null) return true;
     high = math.max(high, a);
-    if (high - a >= kTurnM) return null;
+    if (high - a >= kTurnM) return true;
   }
-  return next;
+  return false;
+}
+
+/// Steckt die Fahrt [ride] auf [piste] in dieser Abfahrt? Ein Halt ab einer
+/// Minute teilt eine Abfahrt in zwei. Dann gehört die Fahrt auch zu dem Teil,
+/// der überwiegend auf ihrer Piste liegt.
+bool rideOnRun(
+    SkiAnalysis day, SkiRun run, BookletCheckin ride, ResortPiste piste) {
+  if (runForRide(day, ride.tsMs, ride.durationMs)?.index == run.index) {
+    return true;
+  }
+  if (ride.tsMs >= run.endTsMs || _climbs(day, ride.tsMs, run)) return false;
+  final plane = MeterPlane(piste.lines.first.first);
+  final lines = [for (final l in piste.lines) MeterLine(l, plane)];
+  var on = 0;
+  for (var i = run.startPointIndex; i <= run.endPointIndex; i++) {
+    final p = day.profile[i];
+    final x = plane.x(p.lng!), y = plane.y(p.lat!);
+    if (lines.any((l) => l.distanceTo(x, y) <= kPisteCorridorM)) on++;
+  }
+  return on * 2 > run.endPointIndex - run.startPointIndex + 1;
 }

@@ -76,9 +76,7 @@ class RunSource {
         for (final e in d.entries)
           if (e.item case final ResortPiste piste)
             for (final ride in e.rides)
-              if (runForRide(day, ride.tsMs, ride.durationMs)?.index ==
-                  run.index)
-                (piste, ride),
+              if (rideOnRun(day, run, ride, piste)) (piste, ride),
       ]..sort((a, b) => a.$2.tsMs.compareTo(b.$2.tsMs));
       if (hits.isEmpty) {
         around ??= RunPlace(r, const []);

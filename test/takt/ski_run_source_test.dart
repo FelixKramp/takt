@@ -61,6 +61,11 @@ Future<List<RoutePoint>> _day(
           startMs: t, speed: v, altTop: 1900, altEnd: 1500),
     ],
   ], at.millisecondsSinceEpoch, gapSec: 90);
+  await _save(id, pts);
+  return pts;
+}
+
+Future<void> _save(String id, List<RoutePoint> pts) async {
   await LocalDb.putSession({
     'id': id,
     'start_ts': pts.first.tsMs ~/ 1000,
@@ -71,7 +76,6 @@ Future<List<RoutePoint>> _day(
     'created_at': pts.first.tsMs,
   });
   await LocalDb.appendRoutePoints(id, [for (final p in pts) p.toRow(id)]);
-  return pts;
 }
 
 void main() {
@@ -110,6 +114,33 @@ void main() {
     expect(c.sec, c.bestSec);
     // Nur eine Fahrt: kein Vergleich.
     expect((b.timed.length, b.bestSec), (1, null));
+  });
+
+  test('B4: teilt ein langer Halt die Abfahrt, kennen beide Teile die Piste',
+      () async {
+    final pts = chainRides([
+      (t) => ride(_up, startMs: t, speed: 5, altTop: 1500, altEnd: 1900),
+      (t) => ride([(0, 1520), (0, 800)],
+          startMs: t, altTop: 1900, altEnd: 1710),
+      (t) => ride([(0, 800), (0, -20)],
+          startMs: t, altTop: 1710, altEnd: 1500),
+      (t) => ride(_up, startMs: t, speed: 5, altTop: 1500, altEnd: 1900),
+      (t) => ride([(900, 1520), (900, -20)],
+          startMs: t, altTop: 1900, altEnd: 1500),
+    ], DateTime(2026, 12, 26, 10).millisecondsSinceEpoch, gapSec: 180);
+    await _save('neu', pts);
+    await BookletStore.install(_resort());
+    final day = analyzeSkiSession(points: pts)!;
+    expect(day.runs, hasLength(3));
+    final ids = [
+      for (final r in day.runs)
+        [
+          for (final p
+              in (await const RunSource().place('neu', day, r))!.pistes)
+            p.piste.id,
+        ],
+    ];
+    expect(ids, [['links'], ['links'], ['rechts']]);
   });
 
   test('B6: ausgeblendete Fahrten zählen nicht mit', () async {
