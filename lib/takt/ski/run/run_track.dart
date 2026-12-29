@@ -4,6 +4,7 @@
 import 'dart:math' as math;
 
 import '../booklet/booklet_models.dart' show GeoPt, geoDist;
+import '../booklet/piste_matcher.dart' show kTurnM;
 import '../ski_analyzer.dart' show skiSlopeWindows;
 import '../ski_models.dart';
 
@@ -230,7 +231,8 @@ List<int> percentOf(List<int> parts) {
 
 /// Die Abfahrt, in der eine Fahrt aus dem Sammelheft liegt. Heft und Skitag
 /// zählen getrennt, die Uhrzeit ist das Gemeinsame. Liegt die Fahrt in zwei
-/// Abfahrten, gewinnt der längere Teil.
+/// Abfahrten, gewinnt der längere Teil. Liegt sie noch in der Rast davor, ist es
+/// die nächste, solange es bis dahin nicht wieder bergauf geht.
 SkiRun? runForRide(SkiAnalysis day, int tsMs, int? durationMs) {
   final end = tsMs + math.max<int>(60000, durationMs ?? 0);
   SkiRun? best;
@@ -242,5 +244,16 @@ SkiRun? runForRide(SkiAnalysis day, int tsMs, int? durationMs) {
       best = r;
     }
   }
-  return best;
+  final next = day.runs.where((r) => r.startTsMs >= end).firstOrNull;
+  if (best != null || next == null) return best;
+  var high = double.negativeInfinity;
+  for (var i = next.startPointIndex;
+      i >= 0 && day.profile[i].tsMs >= tsMs;
+      i--) {
+    final a = day.profile[i].altM;
+    if (a == null) return null;
+    high = math.max(high, a);
+    if (high - a >= kTurnM) return null;
+  }
+  return next;
 }

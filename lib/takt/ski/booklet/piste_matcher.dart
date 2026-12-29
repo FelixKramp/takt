@@ -38,13 +38,17 @@ const int _kMaxLiftGapMs = 180000;
 
 /// Erst so viele Höhenmeter in die andere Richtung machen aus einer Abfahrt
 /// eine Bergfahrt und umgekehrt.
-const double _kTurnM = 25;
+const double kTurnM = 25;
 
 /// Oben und unten ragen die Abschnitte über den Umkehrpunkt hinaus, solange
 /// die Höhe so nah an ihm bleibt. Auf einer Rast am Gipfel lässt sich nicht
 /// sagen, wo genau die Abfahrt beginnt.
 const double _kTurnFlatM = 10;
 const int _kCalmMs = 3000;
+
+/// Wer in so langer Zeit nicht weiter kommt, steht.
+const int _kStandMs = 20000;
+const double _kStandM = 15;
 
 const double _kStepM = 10;
 const double _kBinM = 15;
@@ -86,14 +90,15 @@ List<BookletCheckin> matchSession({
       for (final p in resort.pistes) {
         final hit = _matchPiste(p, samples, track, plane);
         if (hit == null) continue;
+        final time = _time(p, samples, track, plane, leg, pausesMs, hit.back);
         out.add(BookletCheckin(
           kind: BookletKind.piste,
           itemId: p.id,
           sessionId: sessionId,
           runIndex: leg.index,
-          tsMs: hit.tsMs,
+          tsMs: _departure(samples, hit.first, time?.startMs),
           maxSpeedMps: hit.maxSpeed,
-          durationMs: _time(p, samples, track, plane, leg, pausesMs, hit.back),
+          durationMs: time?.ms,
         ));
       }
     }
@@ -125,11 +130,11 @@ List<_Leg> _legs(List<RoutePoint> pts, List<SkiProfilePoint> profile) {
   for (var i = 1; i < alt.length; i++) {
     if (dir >= 0 && alt[i] > alt[hi]) hi = i;
     if (dir <= 0 && alt[i] < alt[lo]) lo = i;
-    if (dir >= 0 && alt[hi] - alt[i] >= _kTurnM) {
+    if (dir >= 0 && alt[hi] - alt[i] >= kTurnM) {
       turns.add(hi);
       dir = -1;
       lo = i;
-    } else if (dir <= 0 && alt[i] - alt[lo] >= _kTurnM) {
+    } else if (dir <= 0 && alt[i] - alt[lo] >= kTurnM) {
       turns.add(lo);
       dir = 1;
       hi = i;
@@ -393,7 +398,7 @@ double _pisteShare(ResortPiste p, List<MeterLine> lines,
           best, sum(path, (i) => cover.all[i].way(back).bins.covered()) / main));
 }
 
-({int tsMs, double? maxSpeed, bool back})? _matchPiste(ResortPiste p,
+({int first, double? maxSpeed, bool back})? _matchPiste(ResortPiste p,
     List<_Sample> samples, _Track track, MeterPlane plane) {
   final lines = [for (final l in p.lines) MeterLine(l, plane)];
   if (!lines.any((l) => samples.any((s) => l.near(s.x, s.y, kPisteCorridorM)))) {
@@ -432,11 +437,27 @@ double _pisteShare(ResortPiste p, List<MeterLine> lines,
       speeds.add(v);
     }
   }
-  return (
-    tsMs: samples[first].tMs.round(),
-    maxSpeed: robustPeakSpeed(speeds),
-    back: back,
-  );
+  return (first: first, maxSpeed: robustPeakSpeed(speeds), back: back);
+}
+
+/// Wann es wirklich losging: nach dem letzten Stehen vor der Startlinie
+/// ([gateMs]). Manche Piste beginnt in der Karte schon vor der Bergstation oder
+/// vor einem Abzweig, dann läge die Uhrzeit sonst vor der Rast. Ohne
+/// Zeitmessung gilt das auf den ersten 150 m.
+int _departure(List<_Sample> s, int first, double? gateMs) {
+  double dist(int a, int b) =>
+      math.sqrt(math.pow(s[a].x - s[b].x, 2) + math.pow(s[a].y - s[b].y, 2));
+  var start = first, from = first;
+  for (var i = first + 1; i < s.length; i++) {
+    if (gateMs == null ? dist(first, i) > 150 : s[i].tMs > gateMs) break;
+    while (s[i].tMs - s[from + 1].tMs >= _kStandMs) {
+      from++;
+    }
+    if (s[i].tMs - s[from].tMs >= _kStandMs && dist(from, i) <= _kStandM) {
+      start = i;
+    }
+  }
+  return s[start].tMs.round();
 }
 
 int? _matchLift(
@@ -460,15 +481,21 @@ int? _matchLift(
 
 // ── Bestzeit ───────────────────────────────────────────────────────────────
 
-/// Zeit von der Start- bis zur Ziellinie in Millisekunden, `null` wenn die
-/// Messstrecke nicht komplett und lückenlos gefahren wurde (A9).
-int? _time(ResortPiste p, List<_Sample> samples, _Track track,
-    MeterPlane plane, _Leg leg, List<(int, int)> pauses, bool back) {
+/// Zeit von der Start- bis zur Ziellinie in Millisekunden und wann sie begann,
+/// `null` wenn die Messstrecke nicht komplett und lückenlos gefahren wurde (A9).
+({int ms, double startMs})? _time(
+    ResortPiste p,
+    List<_Sample> samples,
+    _Track track,
+    MeterPlane plane,
+    _Leg leg,
+    List<(int, int)> pauses,
+    bool back) {
   final geo = p.timedLine;
   if (geo == null) return null;
   final line = MeterLine(geo, plane);
   final len = line.length;
-  int? best;
+  ({int ms, double startMs})? best;
   // Bei verkehrt herum gezeichneter Linie laufen die Tore andersherum.
   final from = len * kTimeGateFrom, to = len * kTimeGateTo;
   final bins = _Bins(len);
@@ -499,7 +526,9 @@ int? _time(ResortPiste p, List<_Sample> samples, _Track track,
           !_broken(track, leg, start!, end, pauses)) {
         final ms = (end - start!).round();
         final plausible = (to - from) / (ms / 1000) <= kSkiMaxPlausibleSpeedMps;
-        if (ms > 0 && plausible && (best == null || ms < best!)) best = ms;
+        if (ms > 0 && plausible && (best == null || ms < best!.ms)) {
+          best = (ms: ms, startMs: start!);
+        }
       }
       start = null;
     }

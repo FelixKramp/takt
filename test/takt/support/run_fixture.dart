@@ -20,8 +20,10 @@ class Leg {
 const kDayStart = 1798272000000; // 26.12.2026, 08:00 UTC
 
 /// Wie im echten Betrieb kommt ein GPS-Punkt erst nach 5 m Bewegung, beim
-/// Stehen also keiner. Zwischen den Abfahrten geht es mit dem Lift zurück.
-List<RoutePoint> skiDayPoints(List<List<Leg>> runs, {int? startMs}) {
+/// Stehen also keiner. Zwischen den Abfahrten geht es mit dem Lift zurück, oben
+/// ist [topRestSec] Rast.
+List<RoutePoint> skiDayPoints(List<List<Leg>> runs,
+    {int? startMs, int topRestSec = 90}) {
   final out = <RoutePoint>[];
   var t = startMs ?? kDayStart;
   var alt = 1500.0, x = 0.0;
@@ -57,7 +59,7 @@ List<RoutePoint> skiDayPoints(List<List<Leg>> runs, {int? startMs}) {
       alt += i < up ? math.max(drop, 40) / up : 0;
       t += 1000;
     }
-    t += 90000;
+    t += topRestSec * 1000;
     var last = double.negativeInfinity;
     for (final l in legs) {
       for (var s = 0; s < l.sec; s++) {
@@ -83,7 +85,8 @@ List<HrSample> pulseFor(List<RoutePoint> pts) => [
         HrSample(tsMs: t, hr: 110 + (t - pts.first.tsMs) ~/ 20000),
     ];
 
-SkiAnalysis skiDay(List<List<Leg>> runs, {bool pulse = true, int? startMs}) {
-  final pts = skiDayPoints(runs, startMs: startMs);
+SkiAnalysis skiDay(List<List<Leg>> runs,
+    {bool pulse = true, int? startMs, int topRestSec = 90}) {
+  final pts = skiDayPoints(runs, startMs: startMs, topRestSec: topRestSec);
   return analyzeSkiSession(points: pts, hr: pulse ? pulseFor(pts) : const [])!;
 }

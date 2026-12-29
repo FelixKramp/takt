@@ -269,6 +269,65 @@ void main() {
     expect((_match(r, pts).single.tsMs - _t0) / 1000, closeTo(1500, 15));
   });
 
+  test('A3: Rast an der Bergstation verschiebt die Uhrzeit der Piste nicht',
+      () {
+    // Die Piste beginnt kurz vor der Bergstation, der Lift fährt ihre ersten
+    // Meter also in derselben Richtung mit.
+    const top = [(0.0, 1500.0), (200.0, 1400.0), (200.0, 0.0)];
+    for (final timed in [true, false]) {
+      final r = _resort([
+        _piste('p1', [
+          [(-60.0, 1500.0), ...top],
+        ], timed: timed),
+      ]);
+      // Beim Warten kommt gar kein GPS-Punkt, oder es zittert.
+      for (final noise in [0.0, 6.0]) {
+        final pts = chainRides([
+          (t) => ride([(-1500, 1500), (0, 1500)],
+              startMs: t, speed: 5, altTop: 1700, altEnd: 2000),
+          if (noise > 0)
+            (t) => [
+                  for (var i = 0; i < 600; i++)
+                    ...ride([(0, 1500), (0, 1500)],
+                            startMs: t + i * 1000,
+                            altEnd: 2000,
+                            noise: noise,
+                            seed: i)
+                        .take(1),
+                ],
+          (t) => ride(top, startMs: t, altTop: 2000, altEnd: 1700),
+        ], _t0, gapSec: noise > 0 ? 1 : 600);
+        final hit = _match(r, pts).single;
+        expect((hit.tsMs - _t0) / 1000, closeTo(900, 20),
+            reason: 'gestoppt $timed, Zittern $noise');
+        expect(hit.durationMs, timed ? isNotNull : isNull);
+      }
+    }
+  });
+
+  test('A3: Rast am Abzweig verschiebt die Uhrzeit der nächsten Piste nicht',
+      () {
+    // p2 zweigt 30 m vor dem Rastplatz von p1 ab. Der Halt danach, unterwegs
+    // auf p2, gehört dagegen zur Fahrt.
+    final r = _resort([
+      _piste('p1', [_down]),
+      _piste('p2', [
+        [(0.0, 780.0), (0.0, 740.0), (400.0, 500.0), (400.0, 0.0)],
+      ]),
+    ]);
+    final pts = chainRides([
+      (t) => ride([(0, 1500), (0, 750)], startMs: t, altTop: 2000, altEnd: 1850),
+      (t) => ride([(0, 750), (0, 740), (400, 500), (400, 300)],
+          startMs: t, altTop: 1850, altEnd: 1760),
+      (t) => ride([(400, 300), (400, 0)],
+          startMs: t, altTop: 1760, altEnd: 1700),
+    ], _t0, gapSec: 600);
+    final hit = _of(_match(r, pts), 'p2').single;
+    final off = 750 / 12 + 600;
+    expect((hit.tsMs - _t0) / 1000, closeTo(off, 15));
+    expect(hit.durationMs! / 1000, greaterThan(600));
+  });
+
   test('A3: zwei Liftfahrten ohne aufgezeichnete Abfahrt sind zwei', () {
     final r = _resort([], [_lift('l1', _liftUp)]);
     List<RoutePoint> up(int t) =>

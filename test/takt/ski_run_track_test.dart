@@ -215,6 +215,23 @@ void main() {
     expect(runForRide(day, a.endTsMs - 60000, gap + 65000)!.index, a.index);
   });
 
+  test('B4: nach langer Rast am Berg gehört die Fahrt zur nächsten Abfahrt',
+      () {
+    // Liegt der Pistenanfang an der Bergstation, kann die Uhrzeit im Heft noch
+    // vor der Rast liegen, und die ist hier länger als die ganze Fahrt.
+    final day = skiDay([_legs, _legs], topRestSec: 900);
+    expect(day.runs, hasLength(2));
+    for (final r in day.runs) {
+      for (final ms in [null, 90000]) {
+        expect(runForRide(day, r.startTsMs - 905000, ms)?.index, r.index);
+        expect(runForRide(day, r.startTsMs - 400000, ms)?.index, r.index);
+      }
+    }
+    // Liegt noch ein Lift dazwischen, ist es eine andere Fahrt.
+    expect(runForRide(day, day.runs.first.endTsMs + 5000, null), isNull);
+    expect(runForRide(day, day.runs.last.startTsMs - 1000000, null), isNull);
+  });
+
   test('B7: ein Tag mit 22 000 Punkten ist sofort gerechnet', () {
     final long = [for (var i = 0; i < 40; i++) const Leg(20, 14, 15)];
     final day = skiDay([for (var i = 0; i < 10; i++) long]);
