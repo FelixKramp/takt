@@ -21,15 +21,10 @@ SkiAnalysis? analyzeSkiSession({
 }) {
   if (points.length < 2) return null;
 
-  // 1) Höhenreihe auflösen (Barometer bevorzugt, sonst geglättete GPS-Höhe).
-  final (:alts, :source) = _resolveAltitudes(points, telemetry);
-
-  // 2) Geschwindigkeit pro Punkt (Doppler bevorzugt, sonst 2-Punkt-Fallback).
-  final speeds = _resolveSpeeds(points);
-
-  // 3) Gesamtdistanz mit Ski-Tempo-Limit (45 m/s).
+  // 1) Gesamtdistanz mit Ski-Tempo-Limit (45 m/s) und GPS-Lücken.
   var totalDist = 0.0;
   final segDists = List<double>.filled(points.length, 0.0);
+  final gaps = List<bool>.filled(points.length, false);
   for (var i = 1; i < points.length; i++) {
     final dt = points[i].tsMs - points[i - 1].tsMs;
     final d = rmath.haversineMeters(
@@ -38,12 +33,21 @@ SkiAnalysis? analyzeSkiSession({
       points[i].lat,
       points[i].lng,
     );
-    if (!rmath.isImplausibleSegment(d, dt,
+    if (rmath.isImplausibleSegment(d, dt,
         maxSpeedMps: kSkiMaxPlausibleSpeedMps)) {
+      gaps[i] = d > 15;
+    } else {
+      gaps[i] = dt > 10000 && d > 60;
       segDists[i] = d;
       totalDist += d;
     }
   }
+
+  // 2) Höhenreihe auflösen (Barometer bevorzugt, sonst geglättete GPS-Höhe).
+  final (:alts, :source) = _resolveAltitudes(points, telemetry, gaps);
+
+  // 3) Geschwindigkeit pro Punkt (Doppler bevorzugt, sonst 2-Punkt-Fallback).
+  final speeds = _resolveSpeeds(points);
 
   // 4) Segmentierung: Abfahrt / Lift / Pause.
   final pointKinds = _classifyPoints(points, alts, speeds, segDists);
@@ -89,6 +93,7 @@ SkiAnalysis? analyzeSkiSession({
         alts: alts,
         speeds: speeds,
         segDists: segDists,
+        gaps: gaps,
         hr: hr,
         telemetry: telemetry,
       );
@@ -201,6 +206,7 @@ SkiAnalysis? analyzeSkiSession({
         lat: points[i].lat,
         lng: points[i].lng,
         stepM: segDists[i],
+        gap: gaps[i],
         hr: pulse[i],
       ),
   ];
@@ -242,6 +248,7 @@ SkiAnalysis? analyzeSkiSession({
 ({List<double>? alts, SkiAltitudeSource source}) _resolveAltitudes(
   List<RoutePoint> pts,
   SkiTelemetryData? telemetry,
+  List<bool> gaps,
 ) {
   final gpsRaw = [for (final p in pts) p.alt];
   final validGps = [for (final a in gpsRaw) if (a != null && a.isFinite) a];
@@ -295,7 +302,7 @@ SkiAnalysis? analyzeSkiSession({
           matched[i] != null ? anchor + matched[i]! : gpsRaw[i],
       ]);
       if (filled != null) {
-        return (alts: _smoothAltitudes(filled, window: 3),
+        return (alts: _smoothAltitudes(filled, gaps, window: 3),
             source: SkiAltitudeSource.barometer);
       }
     }
@@ -310,7 +317,7 @@ SkiAnalysis? analyzeSkiSession({
     return (alts: null, source: SkiAltitudeSource.none);
   }
   return (
-    alts: _smoothAltitudes(filled, window: 5),
+    alts: _smoothAltitudes(filled, gaps, window: 5),
     source: SkiAltitudeSource.gps,
   );
 }
@@ -339,14 +346,21 @@ List<double>? _interpolateNulls(List<double?> raw) {
   return out;
 }
 
-/// Median- + sanfte Mittelwert-Glättung gegen GPS-Höhenrauschen.
-List<double> _smoothAltitudes(List<double> raw, {int window = 5}) {
+/// Median- + sanfte Mittelwert-Glättung gegen GPS-Höhenrauschen. Über eine
+/// GPS-Lücke hinweg wird nicht geglättet, sonst entstünde dort ein Steilstück.
+List<double> _smoothAltitudes(List<double> raw, List<bool> gaps,
+    {int window = 5}) {
   if (raw.length <= 2) return List<double>.of(raw);
   final half = window ~/ 2;
   final med = List<double>.filled(raw.length, 0);
   for (var i = 0; i < raw.length; i++) {
-    final lo = math.max(0, i - half);
-    final hi = math.min(raw.length - 1, i + half);
+    var lo = i, hi = i;
+    while (lo > 0 && i - lo < half && !gaps[lo]) {
+      lo--;
+    }
+    while (hi < raw.length - 1 && hi - i < half && !gaps[hi + 1]) {
+      hi++;
+    }
     final slice = raw.sublist(lo, hi + 1)..sort();
     med[i] = slice[slice.length ~/ 2];
   }
@@ -354,7 +368,9 @@ List<double> _smoothAltitudes(List<double> raw, {int window = 5}) {
   out[0] = med[0];
   out[raw.length - 1] = med[raw.length - 1];
   for (var i = 1; i < raw.length - 1; i++) {
-    out[i] = 0.25 * med[i - 1] + 0.5 * med[i] + 0.25 * med[i + 1];
+    out[i] = 0.25 * med[gaps[i] ? i : i - 1] +
+        0.5 * med[i] +
+        0.25 * med[gaps[i + 1] ? i : i + 1];
   }
   return out;
 }
@@ -595,17 +611,24 @@ int _activeDurationSec(List<RoutePoint> pts, int start, int end) {
 /// Gefälle zwischen zwei Punkten, bergauf negativ.
 typedef SkiSlopeWindow = ({int from, int to, double deg});
 
-/// Gefälle über etwa 40 m Weg, ein Fenster je Punkt. Liste und Abfahrts-Seite
-/// rechnen beide hiermit, damit „Max. Gefälle" überall dasselbe ist.
+/// Gefälle über etwa 40 m Weg, ein Fenster je Punkt, nie über eine GPS-Lücke
+/// hinweg. Liste und Abfahrts-Seite rechnen beide hiermit, damit
+/// „Max. Gefälle" überall dasselbe ist.
 Iterable<SkiSlopeWindow> skiSlopeWindows(
   int start,
   int end,
   double Function(int i) stepM,
   double Function(int i) altM,
+  bool Function(int i) gap,
 ) sync* {
   var j = start;
   var dist = 0.0;
   for (var i = start + 1; i <= end; i++) {
+    if (gap(i)) {
+      j = i;
+      dist = 0;
+      continue;
+    }
     dist += stepM(i);
     while (j < i - 1 && dist - stepM(j + 1) >= 40.0) {
       j++;
@@ -644,6 +667,7 @@ SkiRun _buildRun({
   required List<double> alts,
   required List<double?> speeds,
   required List<double> segDists,
+  required List<bool> gaps,
   required List<HrSample> hr,
   required SkiTelemetryData? telemetry,
 }) {
@@ -671,7 +695,7 @@ SkiRun _buildRun({
       dist > 10 && vertDrop > 0 ? math.atan2(vertDrop, dist) * 180 / math.pi : null;
   double? maxSlopeDeg;
   for (final w in skiSlopeWindows(
-      start, end, (i) => segDists[i], (i) => alts[i])) {
+      start, end, (i) => segDists[i], (i) => alts[i], (i) => gaps[i])) {
     if (w.deg > 0 && (maxSlopeDeg == null || w.deg > maxSlopeDeg)) {
       maxSlopeDeg = w.deg;
     }

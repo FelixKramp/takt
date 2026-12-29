@@ -8,18 +8,6 @@ import '../booklet/piste_matcher.dart' show kTurnM;
 import '../ski_analyzer.dart' show skiSlopeWindows;
 import '../ski_models.dart';
 
-/// Fehlt zwischen zwei Punkten das GPS? Gleiche Regel wie im Sammelheft: Wer
-/// steht, bekommt keine neuen Punkte. Eine Lücke ist es erst, wenn er
-/// inzwischen woanders ist.
-bool isTrackGap(SkiProfilePoint a, SkiProfilePoint b) {
-  if ((a.lat, a.lng, b.lat, b.lng)
-      case (final la?, final ga?, final lb?, final gb?)) {
-    final d = geoDist((lat: la, lng: ga), (lat: lb, lng: gb));
-    return (b.tsMs - a.tsMs > 10000 && d > 60) || (b.stepM == 0 && d > 15);
-  }
-  return false;
-}
-
 /// Ein Stopp: wo und wie lange.
 class RunHalt {
   const RunHalt(this.index, this.sec);
@@ -40,9 +28,11 @@ class RunTrack {
     final pts = <GeoPt>[for (final p in s) (lat: p.lat ?? 0, lng: p.lng ?? 0)];
     final distM = List.filled(n, 0.0), playS = List.filled(n, 0.0);
     final gap = List.filled(n, false), dtMs = List.filled(n, 0);
+    final part = List.filled(n, 0); // zählt die Stücke zwischen den Lücken
     for (var i = 1; i < n; i++) {
       dtMs[i] = math.max(0, s[i].tsMs - s[i - 1].tsMs);
-      gap[i] = isTrackGap(s[i - 1], s[i]);
+      gap[i] = s[i].gap;
+      part[i] = part[i - 1] + (gap[i] ? 1 : 0);
       distM[i] = distM[i - 1] + s[i].stepM;
       playS[i] = playS[i - 1] + (gap[i] ? .02 : math.max(1, dtMs[i]) / 1000);
     }
@@ -61,7 +51,8 @@ class RunTrack {
     int? steepest;
     if (s.every((p) => p.altM != null)) {
       final win =
-          skiSlopeWindows(0, n - 1, (i) => s[i].stepM, (i) => s[i].altM!)
+          skiSlopeWindows(0, n - 1, (i) => s[i].stepM, (i) => s[i].altM!,
+                  (i) => s[i].gap)
               .toList();
       double mid(int w) => (distM[win[w].from] + distM[win[w].to]) / 2;
       var w = 0;
@@ -70,7 +61,7 @@ class RunTrack {
             (mid(w + 1) - distM[i]).abs() <= (mid(w) - distM[i]).abs()) {
           w++;
         }
-        slope[i] = win[w].deg;
+        if (part[win[w].from] == part[i]) slope[i] = win[w].deg;
       }
       final k = win.indexWhere((x) => x.deg == run.maxSlopeDeg);
       if (k >= 0) {

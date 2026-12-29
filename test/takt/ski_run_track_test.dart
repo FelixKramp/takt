@@ -232,6 +232,32 @@ void main() {
     expect(runForRide(day, day.runs.last.startTsMs - 1000000, null), isNull);
   });
 
+  test('B7: an einer GPS-Lücke entsteht kein Steilstück', () {
+    // Durchgehend 10°, mittendrin fehlen 25 s und 60 Höhenmeter.
+    const ok = Leg(40, 14, 10), hole = Leg(25, 14, 10, blind: true);
+    final t = _track(const [ok, hole, ok]);
+    expect(t.gap.where((g) => g), hasLength(1));
+    expect(t.run.maxSlopeDeg, closeTo(10, 1.5));
+    for (final d in t.slopeDeg) {
+      expect(d, inInclusiveRange(5, 11.5));
+    }
+    // Die Höhe hinter der Lücke gehört nur zu dem, was danach gemessen ist.
+    final i = t.gap.indexOf(true);
+    final drop = 14 * math.tan(10 * math.pi / 180);
+    expect(t.altM[i - 1]! - t.altM[i]!, closeTo(26 * drop, 3 * drop));
+  });
+
+  test('B7: zwischen zwei GPS-Lücken bleibt das Gefälle offen', () {
+    // Drei Punkte sind zu kurz für ein Gefälle.
+    const ok = Leg(40, 14, 10), hole = Leg(20, 14, 10, blind: true);
+    final t = _track(const [ok, hole, Leg(3, 8, 10), hole, ok]);
+    final a = t.gap.indexOf(true), b = t.gap.lastIndexOf(true);
+    expect(b - a, 3);
+    expect(t.slopeDeg.sublist(a, b), everyElement(isNull));
+    expect(t.slopeDeg[a - 1], isNotNull);
+    expect(t.slopeDeg[b], isNotNull);
+  });
+
   test('B7: ein Tag mit 22 000 Punkten ist sofort gerechnet', () {
     final long = [for (var i = 0; i < 40; i++) const Leg(20, 14, 15)];
     final day = skiDay([for (var i = 0; i < 10; i++) long]);

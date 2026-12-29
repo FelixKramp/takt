@@ -30,7 +30,6 @@ import 'booklet/basemap_tiles.dart' show MercatorFrame;
 import 'booklet/booklet_models.dart' show GeoBox;
 import 'run/run_screen.dart' show openRun;
 import 'run/run_text.dart';
-import 'run/run_track.dart' show isTrackGap;
 import 'ski_live_view.dart'
     show formatSkiDist, formatSkiSpeed, formatSkiVert, skiSpeedUnit, skiVertUnit;
 import 'ski_models.dart';
@@ -642,10 +641,7 @@ class _SkiRouteMapState extends State<_SkiRouteMap> {
     if (_of == key) return;
     _of = key;
     var n = 0;
-    _gaps = [
-      for (var i = 0; i < prof.length; i++)
-        i > 0 && isTrackGap(prof[i - 1], prof[i]) ? ++n : n,
-    ];
+    _gaps = [for (final q in prof) q.gap ? ++n : n];
     final f = _frame =
         w.onMap ? MercatorFrame.fit(_dayBox(w.ski)!, size, pad: S.x5) : null;
     _px = f == null

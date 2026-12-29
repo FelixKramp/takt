@@ -347,6 +347,10 @@ class SkiProfilePoint {
   final double? lat, lng;
   final double stepM;
 
+  /// Vor diesem Punkt fehlt das GPS. Wer steht, bekommt keine neuen Punkte: Eine
+  /// Lücke ist es erst, wenn er inzwischen woanders ist.
+  final bool gap;
+
   /// Band-Puls, höchstens fünf Sekunden daneben gemessen.
   final int? hr;
 
@@ -359,6 +363,7 @@ class SkiProfilePoint {
     this.lat,
     this.lng,
     this.stepM = 0,
+    this.gap = false,
     this.hr,
   });
 }
