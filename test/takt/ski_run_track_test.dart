@@ -1,0 +1,228 @@
+// Feature 23 – Verlauf einer Abfahrt (B4–B7), rein gerechnet.
+import 'dart:math' as math;
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:openstrap_edge/gps/route_models.dart';
+import 'package:openstrap_edge/takt/ski/booklet/booklet_models.dart';
+import 'package:openstrap_edge/takt/ski/run/run_track.dart';
+import 'package:openstrap_edge/takt/ski/ski_analyzer.dart';
+import 'package:openstrap_edge/takt/ski/ski_models.dart';
+
+import 'support/run_fixture.dart';
+
+/// Flach, steil, mittel.
+const _legs = [Leg(30, 8, 8), Leg(30, 16, 26), Leg(30, 12, 17)];
+
+RunTrack _track(List<Leg> legs, {bool pulse = true}) {
+  final day = skiDay([legs], pulse: pulse);
+  expect(day.runs, hasLength(1));
+  return RunTrack.of(day, day.runs.single);
+}
+
+void main() {
+  test('B7: Länge, Tempo und Gefälle sind dieselben wie in der Liste', () {
+    final t = _track(_legs), r = t.run;
+    expect(t.pts.length, r.endPointIndex - r.startPointIndex + 1);
+    expect(t.distM.first, 0);
+    expect(t.distM.last, closeTo(r.distanceM, 1e-6));
+    expect(t.speedMps[t.fastest!], r.maxSpeedMps);
+    expect(t.slopeDeg[t.steepest!], r.maxSlopeDeg);
+    expect(t.slopeDeg.whereType<double>().reduce(math.max), r.maxSlopeDeg);
+    expect(t.altM.first, closeTo(r.startAltM, 1e-9));
+    expect(t.altM.last, closeTo(r.endAltM, 1e-9));
+    expect(t.playEnd, closeTo(r.durationSec, 1));
+  });
+
+  test('B5: Tempo und Gefälle stimmen an jeder Stelle', () {
+    final t = _track(_legs);
+    for (final (sec, v, deg) in [(15, 8, 8), (45, 16, 26), (75, 12, 17)]) {
+      final i = t.nearest(sec.toDouble());
+      expect(t.speedMps[i], v);
+      expect(t.slopeDeg[i], closeTo(deg, 1.5), reason: 'nach $sec s');
+      expect(slopeGradeForDeg(t.slopeDeg[i]!), slopeGradeForDeg(deg * 1.0));
+    }
+    expect(t.distM[t.steepest!], inInclusiveRange(240, 720));
+  });
+
+  test('B5: Puls nur, wenn er höchstens fünf Sekunden alt ist', () {
+    final pts = skiDayPoints([_legs]);
+    final all = pulseFor(pts), run = pts[pts.length - 40].tsMs;
+    final day = analyzeSkiSession(points: pts, hr: [
+      for (final s in all)
+        if ((s.tsMs - run).abs() > 15000) s,
+    ])!;
+    final t = RunTrack.of(day, day.runs.single);
+    expect(t.hr.whereType<int>(), isNotEmpty);
+    expect(t.hr, contains(null));
+    for (final (i, v) in t.hr.indexed) {
+      final ts = day.profile[t.run.startPointIndex + i].tsMs;
+      final near = [
+        for (final s in all)
+          if ((s.tsMs - run).abs() > 15000 && (s.tsMs - ts).abs() <= 5000) s.hr,
+      ];
+      expect(v == null, near.isEmpty);
+      if (v != null) expect(near, contains(v));
+    }
+    expect(_track(_legs, pulse: false).hr, everyElement(isNull));
+  });
+
+  test('B5/B7: in einer GPS-Lücke steht nichts und die Uhr springt drüber', () {
+    final t = _track(const [
+      Leg(30, 12, 15),
+      Leg(20, 12, 15, blind: true),
+      Leg(30, 12, 15),
+    ]);
+    final at = t.gap.indexOf(true);
+    expect(t.gap.where((g) => g), hasLength(1));
+    expect(t.distM[at] - t.distM[at - 1], greaterThan(200));
+    expect(t.playS[at] - t.playS[at - 1], lessThan(.1));
+    expect(t.playEnd, closeTo(60, 3));
+    // Der Punkt gleitet nicht durch die Lücke, sondern springt.
+    for (var f = 0.0; f <= 1; f += .1) {
+      final s = t.playS[at - 1] + (t.playS[at] - t.playS[at - 1]) * f;
+      expect([t.pts[at - 1], t.pts[at]], contains(t.placeAt(s)));
+    }
+  });
+
+  test('B5: der Punkt läuft lückenlos vom Start bis ins Ziel', () {
+    final t = _track(_legs);
+    expect(t.placeAt(0), t.pts.first);
+    expect(t.placeAt(t.playEnd + 5), t.pts.last);
+    expect(t.nearest(t.playEnd + 5), t.pts.length - 1);
+    var last = -1.0;
+    for (var s = 0.0; s <= t.playEnd; s += .1) {
+      final d = t.distAt(s);
+      expect(d, greaterThanOrEqualTo(last));
+      expect(d - math.max(last, 0), lessThan(2));
+      last = d;
+    }
+    for (var i = 1; i < t.playS.length; i++) {
+      expect(t.playS[i], greaterThan(t.playS[i - 1]));
+      expect(t.nearest(t.playS[i]), i);
+      expect(t.indexAtDist(t.distM[i]), i);
+    }
+  });
+
+  group('B6: längster Halt', () {
+    test('Stehen ohne neue GPS-Punkte zählt', () {
+      final t = _track(const [
+        Leg(30, 12, 15),
+        Leg(12, 0, 0),
+        Leg(20, 12, 15),
+        Leg(18, 0, 0),
+        Leg(30, 12, 15),
+      ]);
+      expect(t.halt!.sec, inInclusiveRange(17, 20));
+      expect(t.distM[t.halt!.index], closeTo(588, 15));
+      expect(t.gap, everyElement(isFalse));
+    });
+
+    test('unter zehn Sekunden ist kein Halt', () {
+      expect(
+          _track(const [Leg(30, 12, 15), Leg(7, 0, 0), Leg(30, 12, 15)]).halt,
+          isNull);
+    });
+
+    test('langsames Rutschen ist kein Halt', () {
+      expect(
+          _track(const [Leg(30, 12, 15), Leg(40, 2, 15), Leg(30, 12, 15)])
+              .halt,
+          isNull);
+    });
+
+    test('GPS-Zittern beim Stehen beendet den Halt nicht', () {
+      final pts = skiDayPoints([
+        const [Leg(30, 12, 15), Leg(18, 0, 0), Leg(30, 12, 15)],
+      ]);
+      // Mitten im Stehen ein Punkt, der sechs Meter daneben liegt.
+      final i = [
+        for (var i = 1; i < pts.length; i++)
+          if (pts[i].tsMs - pts[i - 1].tsMs == 19000) i,
+      ].single;
+      final a = pts[i - 1];
+      pts.insert(
+          i,
+          RoutePoint(
+            seq: 0,
+            tsMs: a.tsMs + 9000,
+            lat: a.lat + 6 / kMetersPerDegree,
+            lng: a.lng,
+            alt: a.alt,
+            accuracy: 5,
+            speed: .6,
+          ));
+      final day = analyzeSkiSession(points: pts)!;
+      final t = RunTrack.of(day, day.runs.single);
+      expect(t.halt!.sec, inInclusiveRange(17, 20));
+    });
+  });
+
+  test('B6: ein einzelner GPS-Ausreißer ist nicht die schnellste Stelle', () {
+    final pts = skiDayPoints([_legs]);
+    final k = pts.length - 15, a = pts[k];
+    pts[k] = RoutePoint(
+      seq: a.seq,
+      tsMs: a.tsMs,
+      lat: a.lat,
+      lng: a.lng,
+      alt: a.alt,
+      accuracy: 5,
+      speed: 40,
+    );
+    final day = analyzeSkiSession(points: pts)!;
+    final t = RunTrack.of(day, day.runs.single), i = k - t.run.startPointIndex;
+    expect(t.run.maxSpeedMps, 16);
+    expect(t.fastest, isNot(i));
+    expect(t.speedMps[i], isNull);
+  });
+
+  test('B6: Zeit je Tempobereich ergibt genau 100 Prozent', () {
+    // 30 s mit 28,8, 30 s mit 57,6 und 30 s mit 43,2 km/h.
+    final t = _track(_legs);
+    final pct = percentOf(t.msIn([for (final k in [20, 35, 50]) k / 3.6]));
+    expect(pct, hasLength(4));
+    expect(pct.reduce((a, b) => a + b), 100);
+    expect(pct[0], 0);
+    for (final p in pct.skip(1)) {
+      expect(p, closeTo(33, 2));
+    }
+  });
+
+  test('B6: Stehen zählt als langsam, auch wenn das GPS nachhängt', () {
+    final t = _track(const [Leg(40, 14, 15), Leg(18, 0, 0), Leg(22, 14, 15)]);
+    expect(percentOf(t.msIn([20 / 3.6]))[0], closeTo(19 / 80 * 100, 3));
+  });
+
+  test('B4: die Fahrt aus dem Heft findet ihre Abfahrt über die Uhrzeit', () {
+    final day = skiDay([_legs, _legs, _legs]);
+    expect(day.runs, hasLength(3));
+    for (final r in day.runs) {
+      for (final ts in [r.startTsMs, r.startTsMs + 40000, r.endTsMs - 1000]) {
+        expect(runForRide(day, ts, null)!.index, r.index);
+      }
+      // Die Piste kann etwas früher anfangen als die erkannte Abfahrt.
+      expect(runForRide(day, r.startTsMs - 30000, null)!.index, r.index);
+    }
+    expect(runForRide(day, day.runs.first.startTsMs - 120000, null), isNull);
+    expect(runForRide(day, day.runs.last.endTsMs + 1000, null), isNull);
+  });
+
+  test('B4: beginnt die Piste kurz vor einem Stopp, zählt der längere Teil',
+      () {
+    final day = skiDay([_legs, _legs]), a = day.runs.first, b = day.runs.last;
+    final gap = b.startTsMs - a.endTsMs;
+    expect(runForRide(day, a.endTsMs - 5000, gap + 60000)!.index, b.index);
+    expect(runForRide(day, a.endTsMs - 60000, gap + 65000)!.index, a.index);
+  });
+
+  test('B7: ein Tag mit 22 000 Punkten ist sofort gerechnet', () {
+    final long = [for (var i = 0; i < 40; i++) const Leg(20, 14, 15)];
+    final day = skiDay([for (var i = 0; i < 10; i++) long]);
+    expect(day.profile.length, greaterThan(20000));
+    final w = Stopwatch()..start();
+    for (final r in day.runs) {
+      RunTrack.of(day, r);
+    }
+    expect(w.elapsedMilliseconds, lessThan(1000));
+  });
+}

@@ -8,6 +8,7 @@
 //
 // Jede Zahl steckt in StripeDodge (Feature 02). Keine erfundenen Werte bei fehlenden Daten.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -18,12 +19,18 @@ import '../../l10n/decimal_text.dart' show displayFixed;
 import '../../state/units_controller.dart';
 import '../../ui2/charts.dart' show AxisSpec, LineChart;
 import '../../ui2/grammar.dart'
-    show ChartFrame, Pressable, Section, StatusCard, Surface;
+    show BigButton, ChartFrame, Pressable, Section, StatusCard, Surface;
 import '../../ui2/paint_activity.dart' show PaceBar;
 import '../../ui2/screens/home_screen.dart' show unitsOf;
 import '../../ui2/theme.dart';
 import '../pult_tokens.dart';
 import '../stripe/stripe.dart';
+import 'booklet/basemap_layer.dart';
+import 'booklet/basemap_tiles.dart' show MercatorFrame;
+import 'booklet/booklet_models.dart' show GeoBox;
+import 'run/run_screen.dart' show openRun;
+import 'run/run_text.dart';
+import 'run/run_track.dart' show isTrackGap;
 import 'ski_live_view.dart'
     show formatSkiDist, formatSkiSpeed, formatSkiVert, skiSpeedUnit, skiVertUnit;
 import 'ski_models.dart';
@@ -90,10 +97,15 @@ class TaktSkiOverview extends StatefulWidget {
   final SkiAnalysis ski;
   final List<Offset> route;
 
+  /// Feature 23: Kennung des Skitags, damit die Abfahrts-Seite ihre Piste im
+  /// Sammelheft findet.
+  final String? sessionId;
+
   const TaktSkiOverview({
     super.key,
     required this.ski,
     required this.route,
+    this.sessionId,
   });
 
   @override
@@ -225,6 +237,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
           _SkiRouteCard(
             ski: ski,
             route: widget.route,
+            sessionId: widget.sessionId,
             focusedRun: _focusedRun,
             onFocus: (idx) => setState(() => _focusedRun = idx),
             orange: orange,
@@ -445,6 +458,7 @@ class _TimeBreakdownCard extends StatelessWidget {
 class _SkiRouteCard extends StatelessWidget {
   final SkiAnalysis ski;
   final List<Offset> route;
+  final String? sessionId;
   final int? focusedRun;
   final ValueChanged<int?> onFocus;
   final Color orange;
@@ -454,6 +468,7 @@ class _SkiRouteCard extends StatelessWidget {
   const _SkiRouteCard({
     required this.ski,
     required this.route,
+    required this.sessionId,
     required this.focusedRun,
     required this.onFocus,
     required this.orange,
@@ -469,51 +484,50 @@ class _SkiRouteCard extends StatelessWidget {
         ? null
         : ski.runs.where((r) => r.index == focusedRun).firstOrNull;
     final spUnit = skiSpeedUnit(u);
+    void open(int run) => unawaited(openRun(c,
+        day: ski,
+        run: ski.runs.firstWhere((r) => r.index == run),
+        sessionId: sessionId));
 
     return Surface(
       key: const ValueKey('takt-ski-route-card'),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          ChartFrame(
-            title: de ? 'Pistenkarte' : 'Slope map',
-            unit: spUnit,
-            height: 200,
-            legend: [
-              (de ? 'Langsamer' : 'Slower', blue),
-              (de ? 'Schneller' : 'Faster', orange),
-              (de ? 'Lift' : 'Lift', p.ink3),
-            ],
-            footnote: selected == null
-                ? (de
-                    ? 'Abfahrten nach Tempo gefärbt, Lifte gestrichelt.'
-                    : 'Runs coloured by speed, lifts dashed.')
-                : '${de ? 'Abfahrt' : 'Run'} ${selected.index}: '
-                    '${formatSkiVert(selected.verticalDropM, u)} ${skiVertUnit(u)}'
-                    '${selected.maxSpeedMps != null ? ' · Max ${formatSkiSpeed(selected.maxSpeedMps!, u)} $spUnit' : ''}',
-            child: ClipRRect(
-              borderRadius: R.rLg,
-              child: Container(
-                color: p.card2,
-                child: CustomPaint(
-                  size: Size.infinite,
-                  painter: SkiRoutePainter(
-                    pts: route,
-                    profile: ski.profile,
-                    maxSpeedMps: ski.maxSpeedMps ?? 20.0,
-                    slowColor: blue,
-                    fastColor: orange,
-                    liftColor: p.ink3,
-                    pauseColor: p.ink3,
-                    pinStart: p.on(C.green),
-                    pinEnd: orange,
-                    pinInk: p.card,
-                    focusedRunIndex: focusedRun,
-                  ),
+          BasemapBuilder(builder: (c, store) {
+            final box = _dayBox(ski), onMap = box != null && store.covers(box);
+            return ChartFrame(
+              title: de ? 'Pistenkarte' : 'Slope map',
+              unit: spUnit,
+              height: onMap ? 280 : 200,
+              legend: [
+                (de ? 'Langsamer' : 'Slower', blue),
+                (de ? 'Schneller' : 'Faster', orange),
+                (de ? 'Lift' : 'Lift', p.ink3),
+              ],
+              footnote: selected == null
+                  ? (de
+                      ? 'Abfahrten nach Tempo gefärbt, Lifte gestrichelt. '
+                          'Tippe auf eine Abfahrt, um sie zu öffnen.'
+                      : 'Runs coloured by speed, lifts dashed. Tap a run to '
+                          'open it.')
+                  : '${de ? 'Abfahrt' : 'Run'} ${selected.index}: '
+                      '${formatSkiVert(selected.verticalDropM, u)} ${skiVertUnit(u)}'
+                      '${selected.maxSpeedMps != null ? ' · Max ${formatSkiSpeed(selected.maxSpeedMps!, u)} $spUnit' : ''}',
+              child: ClipRRect(
+                borderRadius: R.rLg,
+                child: _SkiRouteMap(
+                  ski: ski,
+                  route: route,
+                  onMap: onMap,
+                  focusedRun: focusedRun,
+                  slow: blue,
+                  fast: orange,
+                  onOpen: open,
                 ),
               ),
-            ),
-          ),
+            );
+          }),
           if (ski.runs.length > 1) ...[
             const SizedBox(height: S.x3),
             SingleChildScrollView(
@@ -534,6 +548,17 @@ class _SkiRouteCard extends StatelessWidget {
                   ],
                 ],
               ),
+            ),
+          ],
+          // Feature 23 (B4): von der Karte weiter zur Abfahrts-Seite.
+          if (selected != null) ...[
+            const SizedBox(height: S.x3),
+            BigButton(
+              RunText.of(c).open,
+              key: const ValueKey('takt-ski-open-run'),
+              icon: LucideIcons.play,
+              soft: true,
+              onTap: () => open(selected.index),
             ),
           ],
         ],
@@ -569,6 +594,126 @@ class _SkiRouteCard extends StatelessWidget {
           ),
         ),
       );
+}
+
+/// Umriss aller Punkte eines Tages, einmal je Auswertung gerechnet. `null`,
+/// wenn Orte fehlen.
+final _dayBoxes = Expando<({GeoBox? box})>();
+
+GeoBox? _dayBox(SkiAnalysis ski) => (_dayBoxes[ski] ??= (
+      box: ski.profile.any((q) => q.lat == null || q.lng == null)
+          ? null
+          : GeoBox.of([for (final q in ski.profile) (lat: q.lat!, lng: q.lng!)]),
+    ))
+        .box;
+
+/// Feature 23: die Fahrten des Tages, auf dem Kartenbild falls geladen. Ein
+/// Tipp auf eine Abfahrt öffnet sie.
+class _SkiRouteMap extends StatefulWidget {
+  const _SkiRouteMap({
+    required this.ski,
+    required this.route,
+    required this.onMap,
+    required this.focusedRun,
+    required this.slow,
+    required this.fast,
+    required this.onOpen,
+  });
+
+  final SkiAnalysis ski;
+  final List<Offset> route;
+  final bool onMap;
+  final int? focusedRun;
+  final Color slow, fast;
+  final ValueChanged<int> onOpen;
+
+  @override
+  State<_SkiRouteMap> createState() => _SkiRouteMapState();
+}
+
+class _SkiRouteMapState extends State<_SkiRouteMap> {
+  List<Offset> _px = const [];
+  List<int> _gaps = const [];
+  MercatorFrame? _frame;
+  (SkiAnalysis, Size, bool)? _of;
+
+  void _place(Size size) {
+    final w = widget, prof = w.ski.profile, key = (w.ski, size, w.onMap);
+    if (_of == key) return;
+    _of = key;
+    var n = 0;
+    _gaps = [
+      for (var i = 0; i < prof.length; i++)
+        i > 0 && isTrackGap(prof[i - 1], prof[i]) ? ++n : n,
+    ];
+    final f = _frame =
+        w.onMap ? MercatorFrame.fit(_dayBox(w.ski)!, size, pad: S.x5) : null;
+    _px = f == null
+        ? [for (final o in w.route) SkiRoutePainter.place(o, size)]
+        : [for (final q in prof) f.at((lat: q.lat!, lng: q.lng!))];
+  }
+
+  /// Abfahrt unter dem Finger. Ist eine ausgewählt, gewinnt sie, wo mehrere
+  /// übereinanderliegen.
+  int? _hit(Offset o) {
+    final prof = widget.ski.profile;
+    int? best;
+    var bestD = 28.0 * 28.0, own = false;
+    for (var i = 0; i < _px.length && i < prof.length; i++) {
+      final run = prof[i].runIndex, d = (_px[i] - o).distanceSquared;
+      if (run == null || d > 28.0 * 28.0) continue;
+      final mine = run == widget.focusedRun;
+      if (own && !mine) continue;
+      if (d < bestD || (mine && !own)) {
+        best = run;
+        bestD = d;
+        own = mine;
+      }
+    }
+    return best;
+  }
+
+  @override
+  Widget build(BuildContext c) => LayoutBuilder(builder: (c, box) {
+        final p = P.of(c), size = box.biggest;
+        _place(size);
+        return GestureDetector(
+          key: const ValueKey('takt-ski-route-map'),
+          behavior: HitTestBehavior.opaque,
+          onTapUp: (d) {
+            if (_hit(d.localPosition) case final run?) widget.onOpen(run);
+          },
+          child: Stack(children: [
+            if (_frame case final f?)
+              RepaintBoundary(child: BasemapLayer(frame: f))
+            else
+              Positioned.fill(child: ColoredBox(color: p.card2)),
+            RepaintBoundary(
+              child: CustomPaint(
+                size: size,
+                painter: SkiRoutePainter(
+                  pts: _px,
+                  absolute: true,
+                  gaps: _gaps,
+                  seam: widget.onMap ? p.card.withValues(alpha: .65) : null,
+                  profile: widget.ski.profile,
+                  maxSpeedMps: widget.ski.maxSpeedMps ?? 20.0,
+                  slowColor: widget.slow,
+                  fastColor: widget.fast,
+                  liftColor: widget.onMap ? p.ink2 : p.ink3,
+                  pauseColor: p.ink3,
+                  pinStart: p.on(C.green),
+                  pinEnd: widget.fast,
+                  pinInk: p.card,
+                  focusedRunIndex: widget.focusedRun,
+                ),
+              ),
+            ),
+            if (widget.onMap)
+              const Positioned(right: 0, bottom: 0, child: BasemapCredit()),
+          ]),
+        );
+      });
 }
 
 /// Ablesbares Höhen- & Tempo-Profil (Wischen/Antippen wie TaktHrScrub).
@@ -980,8 +1125,9 @@ class TaktSkiMotionCard extends StatelessWidget {
 /// Tab „Abfahrten“: Jede erkannte Abfahrt einzeln + Lift-Zusammenfassung.
 class TaktSkiRunsTab extends StatelessWidget {
   final SkiAnalysis ski;
+  final String? sessionId;
 
-  const TaktSkiRunsTab({super.key, required this.ski});
+  const TaktSkiRunsTab({super.key, required this.ski, this.sessionId});
 
   @override
   Widget build(BuildContext c) {
@@ -1013,6 +1159,9 @@ class TaktSkiRunsTab extends StatelessWidget {
         for (final run in ski.runs) ...[
           Surface(
             key: ValueKey('takt-ski-run-${run.index}'),
+            // Feature 23 (B4): antippen öffnet die Seite dieser Abfahrt.
+            onTap: () => unawaited(
+                openRun(c, day: ski, run: run, sessionId: sessionId)),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -1048,6 +1197,8 @@ class TaktSkiRunsTab extends StatelessWidget {
                       _tag(de ? 'Längste' : 'Longest',
                           p.dark ? Pult.blueOnDark : Pult.blue, p),
                     ],
+                    const SizedBox(width: S.x1),
+                    Icon(LucideIcons.chevronRight, size: 18, color: p.ink3),
                   ],
                 ),
                 const SizedBox(height: S.x2),

@@ -11,6 +11,9 @@ import '../../../ui2/grammar.dart'
 import '../../../ui2/theme.dart';
 import '../../look.dart';
 import '../../pult_tokens.dart';
+import 'basemap_bar.dart';
+import 'basemap_layer.dart' show BasemapBuilder;
+import 'basemap_store.dart';
 import 'booklet_map.dart';
 import 'booklet_models.dart';
 import 'booklet_search.dart';
@@ -320,6 +323,18 @@ class _BookletViewState extends State<BookletView> {
     if (ok) await _quiet(widget.onRemove());
   }
 
+  Future<void> _removeMap(SkiResort r) async {
+    final t = _text;
+    final ok = await confirmRemove(
+      context,
+      title: '${t.basemapRemove}?',
+      body: t.basemapRemoveWhy,
+      remove: t.removeYes,
+      keep: t.removeNo,
+    );
+    if (ok) await _quiet(BasemapStore.instance.remove(r.id));
+  }
+
   @override
   Widget build(BuildContext c) => ValueListenableBuilder(
         valueListenable: widget.data,
@@ -518,6 +533,7 @@ class _BookletViewState extends State<BookletView> {
                 onTick: _toggle,
               ),
             ),
+            BasemapBar(r),
           ],
         ),
       ),
@@ -534,6 +550,18 @@ class _BookletViewState extends State<BookletView> {
               t.asOf(r.updatedMs),
               () => _job('update', widget.onUpdate, t.updated)),
           Divider(color: p.line, height: 1),
+          BasemapBuilder(builder: (_, store) {
+            final map = store.statusOf(r);
+            if (map == null || map.done == 0 || map.running) {
+              return const SizedBox.shrink();
+            }
+            return Column(children: [
+              _action(p, 'basemap-remove', LucideIcons.mapPinOff,
+                  t.basemapRemove, t.basemapSize(map.bytes),
+                  () => unawaited(_removeMap(r))),
+              Divider(color: p.line, height: 1),
+            ]);
+          }),
           _action(p, 'remove', LucideIcons.trash2, t.remove, null,
               () => unawaited(_remove())),
         ]),

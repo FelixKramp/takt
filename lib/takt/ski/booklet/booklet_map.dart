@@ -1,6 +1,7 @@
 // Feature 22 – Gebietskarte ohne Netz (A6): Pisten in ihrer Farbe, gefahrene
-// kräftig, offene blass, Lifte gestrichelt. Auf der Karte stehen bewusst
-// keine Zahlen: Gemalter Text kann dem Displaystreifen nicht ausweichen.
+// kräftig, offene blass, Lifte gestrichelt. Die App malt bewusst keine Zahlen
+// darauf: Gemalter Text kann dem Displaystreifen nicht ausweichen.
+// Feature 23 (B3): darunter das Kartenbild, wenn es geladen ist.
 
 import 'dart:math' as math;
 
@@ -8,6 +9,8 @@ import 'package:flutter/material.dart';
 
 import '../../../ui2/theme.dart';
 import '../../pult_tokens.dart';
+import 'basemap_layer.dart';
+import 'basemap_tiles.dart';
 import 'booklet_models.dart';
 
 /// Tinte einer Pistenfarbe für Linien und Punkte auf der Karte.
@@ -30,29 +33,20 @@ class _Shape {
 
 /// Geometrie eines Gebiets, einmal auf eine Kartengröße gerechnet.
 class BookletMapLayout {
-  BookletMapLayout._(this.size, this._shapes);
+  BookletMapLayout._(this.size, this._shapes, this.box, this.frame);
 
   factory BookletMapLayout(SkiResort r, Size size, {double pad = S.x3}) {
     final items = <BookletItem>[...r.lifts, ...r.pistes];
-    final box = GeoBox.of([
-      for (final i in items)
-        for (final l in i.lines) ...l,
-    ]);
-    if (box == null || size.isEmpty) return BookletMapLayout._(size, const []);
-    final k = math.cos(box.center.lat * math.pi / 180);
-    final w = math.max(1e-6, (box.maxLng - box.minLng) * k);
-    final h = math.max(1e-6, box.maxLat - box.minLat);
-    final scale = math.min(
-        (size.width - 2 * pad) / w, (size.height - 2 * pad) / h);
-    final dx = (size.width - w * scale) / 2;
-    final dy = (size.height - h * scale) / 2;
-    Offset at(GeoPt p) => Offset(dx + (p.lng - box.minLng) * k * scale,
-        dy + (box.maxLat - p.lat) * scale);
+    final box = resortLinesBox(r);
+    if (box == null || size.isEmpty) {
+      return BookletMapLayout._(size, const [], null, null);
+    }
+    final frame = MercatorFrame.fit(box, size, pad: pad);
     return BookletMapLayout._(size, [
       for (final i in items)
         () {
           final pts = [
-            for (final l in i.lines) [for (final p in l) at(p)],
+            for (final l in i.lines) [for (final p in l) frame.at(p)],
           ];
           final path = Path();
           for (final l in pts) {
@@ -61,18 +55,19 @@ class BookletMapLayout {
           return _Shape(
               i, pts, path, i.kind == BookletKind.lift ? _dash(path) : null);
         }(),
-    ]);
+    ], box, frame);
   }
 
   final Size size;
   final List<_Shape> _shapes;
 
+  /// Umriss des Gebiets und seine Lage auf der Fläche, `null` ohne Linien.
+  final GeoBox? box;
+  final MercatorFrame? frame;
+
   /// Höhe zur Breite, passend zum Umriss des Gebiets.
   static double aspectOf(SkiResort r) {
-    final box = GeoBox.of([
-      for (final i in <BookletItem>[...r.pistes, ...r.lifts])
-        for (final l in i.lines) ...l,
-    ]);
+    final box = resortLinesBox(r);
     if (box == null) return 1;
     final k = math.cos(box.center.lat * math.pi / 180);
     final w = (box.maxLng - box.minLng) * k, h = box.maxLat - box.minLat;
@@ -132,6 +127,7 @@ class BookletMapPainter extends CustomPainter {
     required this.p,
     this.selected,
     this.zoom,
+    this.onMap = false,
   }) : super(repaint: zoom);
 
   final BookletMapLayout layout;
@@ -141,6 +137,10 @@ class BookletMapPainter extends CustomPainter {
 
   /// Beim Zoomen bleiben die Linien gleich dünn.
   final TransformationController? zoom;
+
+  /// Auf dem Kartenbild stehen auch offene Pisten kräftiger da, und alle
+  /// Linien bekommen einen Saum, damit sie sich vom Untergrund abheben.
+  final bool onMap;
 
   @override
   void paint(Canvas canvas, Size size) {
@@ -157,12 +157,21 @@ class BookletMapPainter extends CustomPainter {
         s.item.kind == selected!.kind &&
         s.item.id == selected!.id;
 
+    if (onMap) {
+      final seam = p.card.withValues(alpha: .6);
+      for (final s in layout._shapes) {
+        final done = progress.of(s.item).done;
+        canvas.drawPath(
+            s.path, pen(seam, s.dashed != null ? 2.8 : (done ? 5.6 : 3.8)));
+      }
+    }
     // Erst Lifte, dann offene, dann gefahrene Pisten: Was zählt, liegt oben.
     for (final done in const [false, true]) {
       for (final s in layout._shapes) {
         if (s.dashed == null || progress.of(s.item).done != done) continue;
         canvas.drawPath(
-            s.dashed!, pen(p.ink2.withValues(alpha: done ? .95 : .4), 1.4));
+            s.dashed!,
+            pen(p.ink2.withValues(alpha: done ? .95 : (onMap ? .8 : .4)), 1.4));
       }
     }
     for (final done in const [false, true]) {
@@ -171,7 +180,9 @@ class BookletMapPainter extends CustomPainter {
         if (i is! ResortPiste || progress.of(i).done != done) continue;
         final ink = pisteInk(i.difficulty, p);
         canvas.drawPath(s.path,
-            done ? pen(ink, 3.2) : pen(ink.withValues(alpha: .38), 1.6));
+            done
+                ? pen(ink, 3.2)
+                : pen(ink.withValues(alpha: onMap ? .85 : .38), 1.6));
       }
     }
     for (final s in layout._shapes) {
@@ -200,6 +211,7 @@ class BookletMapPainter extends CustomPainter {
       o.layout != layout ||
       o.progress != progress ||
       o.selected != selected ||
+      o.onMap != onMap ||
       o.p.dark != p.dark;
 }
 
@@ -266,37 +278,53 @@ class _BookletMapState extends State<BookletMap> {
   }
 
   @override
-  Widget build(BuildContext c) => LayoutBuilder(builder: (c, box) {
-        final size = box.biggest;
-        final layout = _layoutFor(size);
-        _place(layout);
-        final map = GestureDetector(
-          behavior: HitTestBehavior.opaque,
-          onTapUp: (d) => widget.onSelect(layout.hit(
-              d.localPosition, 24 / _zoom.value.getMaxScaleOnAxis())),
-          child: CustomPaint(
-            size: size,
-            painter: BookletMapPainter(
-              layout: layout,
-              progress: widget.progress,
-              p: P.of(c),
-              selected: widget.selected,
-              zoom: widget.zoomable ? _zoom : null,
+  Widget build(BuildContext c) => BasemapBuilder(
+        builder: (c, store) => LayoutBuilder(builder: (c, box) {
+          final size = box.biggest;
+          final layout = _layoutFor(size);
+          _place(layout);
+          final frame = layout.frame;
+          final onMap = frame != null && store.covers(layout.box!);
+          final zoom = widget.zoomable ? _zoom : null;
+          final lines = GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTapUp: (d) => widget.onSelect(layout.hit(
+                d.localPosition, 24 / _zoom.value.getMaxScaleOnAxis())),
+            child: CustomPaint(
+              size: size,
+              painter: BookletMapPainter(
+                layout: layout,
+                progress: widget.progress,
+                p: P.of(c),
+                selected: widget.selected,
+                zoom: zoom,
+                onMap: onMap,
+              ),
             ),
-          ),
-        );
-        return Semantics(
-          label: widget.semanticLabel,
-          image: true,
-          child: RepaintBoundary(
-            child: widget.zoomable
-                ? InteractiveViewer(
-                    transformationController: _zoom,
-                    maxScale: 14,
-                    child: map,
-                  )
-                : map,
-          ),
-        );
-      });
+          );
+          final map = onMap
+              ? Stack(children: [
+                  RepaintBoundary(child: BasemapLayer(frame: frame, zoom: zoom)),
+                  lines,
+                ])
+              : lines;
+          return Semantics(
+            label: widget.semanticLabel,
+            image: true,
+            child: RepaintBoundary(
+              child: Stack(children: [
+                widget.zoomable
+                    ? InteractiveViewer(
+                        transformationController: _zoom,
+                        maxScale: 14,
+                        child: map,
+                      )
+                    : map,
+                if (onMap)
+                  const Positioned(right: 0, bottom: 0, child: BasemapCredit()),
+              ]),
+            ),
+          );
+        }),
+      );
 }

@@ -11,6 +11,7 @@ import '../../../gps/gps_source.dart';
 import '../../../ui2/grammar.dart' show BigButton, Pressable, StatusCard;
 import '../../../ui2/theme.dart';
 import '../../pult_tokens.dart';
+import 'basemap_store.dart';
 import 'booklet_models.dart';
 import 'booklet_store.dart';
 import 'booklet_text.dart';
@@ -46,17 +47,27 @@ class ResortSearchBackend {
   }
 }
 
-/// Öffnet die Suche und liefert die Kennung des geladenen Gebiets.
+/// Öffnet die Suche und liefert die Kennung des geladenen Gebiets, auch wenn
+/// das Blatt danach einfach weggewischt wird.
 Future<String?> openResortSearch(BuildContext c,
-        {ResortSearchBackend backend = const ResortSearchBackend()}) =>
-    showBookletSheet<String>(c, TaktResortSearchSheet(backend: backend));
+    {ResortSearchBackend backend = const ResortSearchBackend()}) async {
+  String? loaded;
+  await showBookletSheet<void>(
+      c,
+      TaktResortSearchSheet(
+          backend: backend, onLoaded: (id) => loaded = id));
+  return loaded;
+}
 
 enum _Busy { search, load, match }
 
 class TaktResortSearchSheet extends StatefulWidget {
   const TaktResortSearchSheet(
-      {super.key, this.backend = const ResortSearchBackend()});
+      {super.key,
+      this.backend = const ResortSearchBackend(),
+      this.onLoaded});
   final ResortSearchBackend backend;
+  final ValueChanged<String>? onLoaded;
 
   @override
   State<TaktResortSearchSheet> createState() => _TaktResortSearchSheetState();
@@ -74,6 +85,9 @@ class _TaktResortSearchSheetState extends State<TaktResortSearchSheet> {
   ResortLoadError? _error;
   bool _noLocation = false, _failed = false;
   Future<void> Function()? _retry;
+
+  /// Fertig geladen, es fehlt nur noch die Frage nach dem Kartenbild.
+  SkiResort? _offerMap;
 
   @override
   void initState() {
@@ -159,13 +173,47 @@ class _TaktResortSearchSheetState extends State<TaktResortSearchSheet> {
         if (!mounted) return;
         setState(() => _busy = _Busy.match);
         await widget.backend.install(r);
-        if (mounted) Navigator.of(context).pop(r.id);
+        widget.onLoaded?.call(r.id);
+        await BasemapStore.instance.ready();
+        if (!mounted) return;
+        final map = BasemapStore.instance.statusOf(r);
+        if (map == null || map.complete || map.running) {
+          Navigator.of(context).pop();
+        } else {
+          setState(() => _offerMap = r);
+        }
       }));
+
+  List<Widget> _mapStep(P p, BookletText t, SkiResort r) => [
+        line(t.basemapReady(r.name), F.t2.copyWith(color: p.ink)),
+        const SizedBox(height: S.x2),
+        Text(t.basemapWhy, style: F.cap.copyWith(color: p.ink2, height: 1.5)),
+        const SizedBox(height: S.x5),
+        BigButton(
+          t.basemapLoad(BasemapStore.instance.statusOf(r)?.missingBytes ?? 0),
+          key: const ValueKey('basemap-load'),
+          icon: LucideIcons.mountain,
+          onTap: () {
+            unawaited(BasemapStore.instance.download(r));
+            Navigator.of(context).pop();
+          },
+        ),
+        const SizedBox(height: S.x3),
+        BigButton(
+          t.basemapSkip,
+          key: const ValueKey('basemap-skip'),
+          soft: true,
+          onTap: () => Navigator.of(context).pop(),
+        ),
+      ];
 
   @override
   Widget build(BuildContext c) {
     final p = P.of(c), t = BookletText.of(c);
     final idle = _busy == null;
+    if (_offerMap case final r?) {
+      return BookletSheetFrame(children: _mapStep(p, t, r));
+    }
     return BookletSheetFrame(children: [
       Text(t.findTitle, style: F.t2.copyWith(color: p.ink)),
       const SizedBox(height: S.x2),

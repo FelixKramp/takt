@@ -189,6 +189,7 @@ SkiAnalysis? analyzeSkiSession({
   }
 
   // 8) Profilreihe für die interaktive Grafik
+  final pulse = _pulseAt(points, hr);
   final profile = <SkiProfilePoint>[
     for (var i = 0; i < points.length; i++)
       SkiProfilePoint(
@@ -197,6 +198,10 @@ SkiAnalysis? analyzeSkiSession({
         speedMps: speeds[i],
         kind: finalPointKinds[i],
         runIndex: pointRunIndex[i],
+        lat: points[i].lat,
+        lng: points[i].lng,
+        stepM: segDists[i],
+        hr: pulse[i],
       ),
   ];
 
@@ -587,6 +592,48 @@ int _activeDurationSec(List<RoutePoint> pts, int start, int end) {
   return (ms / 1000.0).round();
 }
 
+/// Gefälle zwischen zwei Punkten, bergauf negativ.
+typedef SkiSlopeWindow = ({int from, int to, double deg});
+
+/// Gefälle über etwa 40 m Weg, ein Fenster je Punkt. Liste und Abfahrts-Seite
+/// rechnen beide hiermit, damit „Max. Gefälle" überall dasselbe ist.
+Iterable<SkiSlopeWindow> skiSlopeWindows(
+  int start,
+  int end,
+  double Function(int i) stepM,
+  double Function(int i) altM,
+) sync* {
+  var j = start;
+  var dist = 0.0;
+  for (var i = start + 1; i <= end; i++) {
+    dist += stepM(i);
+    while (j < i - 1 && dist - stepM(j + 1) >= 40.0) {
+      j++;
+      dist -= stepM(j);
+    }
+    if (dist < 30.0) continue;
+    final deg = math.atan2(altM(j) - altM(i), dist) * 180 / math.pi;
+    yield (from: j, to: i, deg: deg.clamp(-60.0, 60.0));
+  }
+}
+
+/// Puls je Punkt: die nächstgelegene Messung, höchstens fünf Sekunden weg.
+List<int?> _pulseAt(List<RoutePoint> pts, List<HrSample> hr) {
+  final all = [for (final s in hr) if (s.hr > 0) s];
+  if (all.isEmpty) return List.filled(pts.length, null);
+  var k = 0;
+  return [
+    for (final p in pts)
+      () {
+        while (k + 1 < all.length &&
+            (all[k + 1].tsMs - p.tsMs).abs() <= (all[k].tsMs - p.tsMs).abs()) {
+          k++;
+        }
+        return (all[k].tsMs - p.tsMs).abs() <= 5000 ? all[k].hr : null;
+      }(),
+  ];
+}
+
 // ── Einzelabfahrt bauen ────────────────────────────────────────────────────
 
 SkiRun _buildRun({
@@ -623,20 +670,10 @@ SkiRun _buildRun({
   final avgSlopeDeg =
       dist > 10 && vertDrop > 0 ? math.atan2(vertDrop, dist) * 180 / math.pi : null;
   double? maxSlopeDeg;
-  var j = start;
-  var winDist = 0.0;
-  for (var i = start + 1; i <= end; i++) {
-    winDist += segDists[i];
-    while (j < i - 1 && winDist - segDists[j + 1] >= 40.0) {
-      j++;
-      winDist -= segDists[j];
-    }
-    if (winDist >= 30.0) {
-      final drop = alts[j] - alts[i];
-      if (drop > 0) {
-        final deg = (math.atan2(drop, winDist) * 180 / math.pi).clamp(0.0, 60.0);
-        if (maxSlopeDeg == null || deg > maxSlopeDeg) maxSlopeDeg = deg;
-      }
+  for (final w in skiSlopeWindows(
+      start, end, (i) => segDists[i], (i) => alts[i])) {
+    if (w.deg > 0 && (maxSlopeDeg == null || w.deg > maxSlopeDeg)) {
+      maxSlopeDeg = w.deg;
     }
   }
 

@@ -27,6 +27,15 @@ class SkiRoutePainter extends CustomPainter {
   final Color pinInk;
   final int? focusedRunIndex;
 
+  /// Feature 23: [pts] sind schon Bildpunkte, zum Beispiel auf dem Kartenbild.
+  final bool absolute;
+
+  /// Heller oder dunkler Saum, damit sich die Linien vom Kartenbild abheben.
+  final Color? seam;
+
+  /// Zahl der GPS-Lücken bis zu jedem Punkt. Darüber wird nicht verbunden.
+  final List<int>? gaps;
+
   const SkiRoutePainter({
     required this.pts,
     required this.profile,
@@ -39,28 +48,50 @@ class SkiRoutePainter extends CustomPainter {
     required this.pinEnd,
     required this.pinInk,
     this.focusedRunIndex,
+    this.absolute = false,
+    this.seam,
+    this.gaps,
   });
+
+  /// Wo ein normalisierter Punkt auf der Fläche landet.
+  static Offset place(Offset p, Size s) {
+    const pad = 12.0;
+    final k = math.max(1.0, math.min(s.width - pad * 2, s.height - pad * 2));
+    return Offset(
+        (s.width - k) / 2 + p.dx * k, (s.height - k) / 2 + p.dy * k);
+  }
 
   @override
   void paint(Canvas cv, Size s) {
     final n = math.min(pts.length, profile.length);
     if (n < 2 || s.width <= 0 || s.height <= 0) return;
 
-    const pad = 12.0;
-    final k = math.max(1.0, math.min(s.width - pad * 2, s.height - pad * 2));
-    final ox = (s.width - k) / 2;
-    final oy = (s.height - k) / 2;
-    Offset at(int i) => Offset(ox + pts[i].dx * k, oy + pts[i].dy * k);
+    Offset at(int i) => absolute ? pts[i] : place(pts[i], s);
+    bool open(int a, int b) => gaps != null && gaps![a] != gaps![b];
 
     final speedCeil = math.max(maxSpeedMps, 8.0);
     final stride = math.max(1, n ~/ (s.width * 1.5).round().clamp(60, 1200));
+
+    if (seam case final c?) {
+      final pen = Paint()
+        ..strokeCap = StrokeCap.round
+        ..color = c;
+      for (var i = stride; i < n; i += stride) {
+        final down = profile[i].kind == SkiSegmentKind.downhill;
+        if (open(i - stride, i) || profile[i].kind == SkiSegmentKind.pause) {
+          continue;
+        }
+        cv.drawLine(
+            at(i - stride), at(i), pen..strokeWidth = down ? 6.4 : 3.4);
+      }
+    }
 
     // Durchgang 1: Lifte, Pausen und (bei Fokus) unbeteiligte Abfahrten im Hintergrund
     for (var i = stride; i < n; i += stride) {
       final prev = i - stride;
       final a = at(prev);
       final b = at(i);
-      if (!a.isFinite || !b.isFinite) continue;
+      if (!a.isFinite || !b.isFinite || open(prev, i)) continue;
       final pInfo = profile[i];
       if (pInfo.kind == SkiSegmentKind.lift) {
         _drawDashed(
@@ -71,7 +102,9 @@ class SkiRoutePainter extends CustomPainter {
             ..strokeWidth = 2.0
             ..strokeCap = StrokeCap.round
             ..color = liftColor.withValues(
-                alpha: focusedRunIndex == null ? 0.55 : 0.22),
+                alpha: focusedRunIndex == null
+                    ? (seam == null ? 0.55 : 0.9)
+                    : (seam == null ? 0.22 : 0.5)),
         );
       } else if (pInfo.kind == SkiSegmentKind.pause) {
         cv.drawLine(
@@ -88,7 +121,8 @@ class SkiRoutePainter extends CustomPainter {
           Paint()
             ..strokeWidth = 2.6
             ..strokeCap = StrokeCap.round
-            ..color = fastColor.withValues(alpha: 0.16),
+            ..color =
+                fastColor.withValues(alpha: seam == null ? 0.16 : 0.4),
         );
       }
     }
@@ -103,7 +137,7 @@ class SkiRoutePainter extends CustomPainter {
       if (focusedRunIndex != null && pInfo.runIndex != focusedRunIndex) continue;
       final a = at(prev);
       final b = at(i);
-      if (!a.isFinite || !b.isFinite) continue;
+      if (!a.isFinite || !b.isFinite || open(prev, i)) continue;
       focusStart ??= a;
       focusEnd = b;
       final v = pInfo.speedMps ?? 0.0;
@@ -158,6 +192,7 @@ class SkiRoutePainter extends CustomPainter {
       o.pts != pts ||
       o.profile != profile ||
       o.focusedRunIndex != focusedRunIndex ||
+      o.seam != seam ||
       o.slowColor != slowColor ||
       o.fastColor != fastColor;
 }

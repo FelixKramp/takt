@@ -24,7 +24,7 @@ const _kNominatim = 'https://nominatim.openstreetmap.org/search';
 
 /// Die Kartenserver verlangen eine erkennbare App-Kennung. Nur der App-Name,
 /// kein Link auf eine Person: Hier geht eine grobe Ortsangabe mit raus.
-const _kUserAgent = String.fromEnvironment(
+const kSkiUserAgent = String.fromEnvironment(
   'OSM_USER_AGENT',
   defaultValue: 'Takt/1.0 (Android; ski booklet)',
 );
@@ -217,7 +217,7 @@ class OsmResortClient {
   }
 
   Future<String> _send(http.Request req, Duration timeout) {
-    req.headers['User-Agent'] = _kUserAgent;
+    req.headers['User-Agent'] = kSkiUserAgent;
     Future<String> run() async {
       final res = await _client.send(req);
       if (res.statusCode != 200) {

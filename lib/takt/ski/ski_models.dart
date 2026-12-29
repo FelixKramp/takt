@@ -343,12 +343,23 @@ class SkiProfilePoint {
   final SkiSegmentKind kind;
   final int? runIndex;
 
+  /// Ort und Weg seit dem Punkt davor (0 bei unglaubwürdigen Sprüngen).
+  final double? lat, lng;
+  final double stepM;
+
+  /// Band-Puls, höchstens fünf Sekunden daneben gemessen.
+  final int? hr;
+
   const SkiProfilePoint({
     required this.tsMs,
     this.altM,
     this.speedMps,
     required this.kind,
     this.runIndex,
+    this.lat,
+    this.lng,
+    this.stepM = 0,
+    this.hr,
   });
 }
 

@@ -56,6 +56,7 @@ import '../takt/reps/rep_bridge.dart' show LiveRepBridge;
 import '../takt/reps/rep_controller.dart' show TaktRepController;
 import '../takt/reps/rep_template.dart' show RepMotionTemplate;
 // TAKT (Feature 21): Ski-/Snowboard-Live-Bridge.
+import '../takt/ski/booklet/basemap_store.dart' show BasemapStore;
 import '../takt/ski/booklet/booklet_store.dart' show BookletStore;
 import '../takt/ski/ski_controller.dart' show LiveSkiBridge;
 import '../ble/ios_ble_restore.dart';
@@ -1542,6 +1543,12 @@ class AppState extends ChangeNotifier {
         if (left > 0) _log('[reset] $left coach chat files not deleted');
       } catch (e) {
         _log('[reset] coach chat delete failed: $e');
+      }
+      // TAKT (Feature 23): Das Kartenbild der Skigebiete liegt in Dateien.
+      try {
+        await BasemapStore.instance.wipe();
+      } catch (e) {
+        _log('[reset] ski map delete failed: $e');
       }
       // The ring's and Mi Band's 16-byte pairing keys. iOS keeps keychain
       // items across an uninstall, and a ring still holding the old key needs

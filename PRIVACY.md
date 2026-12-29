@@ -1,4 +1,4 @@
-> Dieses Dokument stammt aus OpenStrap Edge. Für Takt gilt zusätzlich: Takt sendet keine Absturzberichte und keine Tickets. Von sich aus fragt Takt nur einmal am Tag bei GitHub nach Updates, ohne Gesundheitsdaten. Das Pisten-Sammelheft lädt Skigebiete von OpenStreetMap-Servern, aber nur, wenn du dort suchst, lädst oder aktualisierst. Übertragen werden Suchbegriff, auf etwa 1 km gerundeter Suchort oder Gebietskennung (dazu wie bei jeder Abfrage deine IP-Adresse), nie deine GPS-Strecken. Für „Mein Standort“ liest Takt dabei einmal grob deine Position. Sicherheitsprobleme bitte als Issue in FelixKramp/takt melden.
+> Dieses Dokument stammt aus OpenStrap Edge. Für Takt gilt zusätzlich: Takt sendet keine Absturzberichte und keine Tickets. Von sich aus fragt Takt nur einmal am Tag bei GitHub nach Updates, ohne Gesundheitsdaten. Das Pisten-Sammelheft lädt Skigebiete von OpenStreetMap-Servern, aber nur, wenn du dort suchst, lädst oder aktualisierst. Übertragen werden Suchbegriff, auf etwa 1 km gerundeter Suchort oder Gebietskennung (dazu wie bei jeder Abfrage deine IP-Adresse), nie deine GPS-Strecken. Für „Mein Standort“ liest Takt dabei einmal grob deine Position. Tippst du bei einem Skigebiet in Österreich auf „Karte laden“, holt Takt einmal das Kartenbild dieses Gebiets von basemap.at (Server der Stadt Wien). Der Anbieter sieht deine IP-Adresse und welches Skigebiet es ist, nie deinen Standort oder deine Strecken. Danach liegt die Karte auf dem Handy, beim Ansehen geht nichts mehr raus. „Alle Daten löschen“ entfernt sie. Sicherheitsprobleme bitte als Issue in FelixKramp/takt melden.
 
 # Privacy Policy — Edge / OpenStrap
 
@@ -143,9 +143,11 @@ so to be specific about it:
   included in anonymous diagnostics, and it is not sent to your AI Coach
   provider — the coach is technically prevented from reading route data, not
   merely asked not to.
-- **No map tiles are fetched.** A route is drawn on your phone from your own
-  points, against no basemap. The App does not contact a tile provider, so
-  opening a route tells nobody which part of the world you are looking at.
+- **No map tiles are fetched to show a route.** A route is drawn on your phone
+  from your own points. Opening a route contacts no tile provider, so it tells
+  nobody which part of the world you are looking at. The only map image in Takt
+  is the one of a ski resort in Austria, downloaded once when you tap "Load
+  map" (see the note at the top) and read from your phone after that.
 - **The one exception is you.** If you tap Share on a workout, the image you
   are shown includes a picture of your route, and whatever you send it to
   receives it. That is your choice, you see the image before it is sent, and it

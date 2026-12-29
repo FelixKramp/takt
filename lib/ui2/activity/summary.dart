@@ -1795,7 +1795,9 @@ class _ActivitySummaryState extends State<ActivitySummary> {
         // TAKT (Feature 21): Ski-/Snowboard-Übersicht statt generischem Wander-Profil.
         if (r.ski != null) {
           return [
-            TaktSkiOverview(ski: r.ski!, route: r.route),
+            // TAKT (Feature 23): mit Kennung, für die Seite einer Abfahrt.
+            TaktSkiOverview(
+                ski: r.ski!, route: r.route, sessionId: r.sessionId),
             // TAKT (Feature 22): Pisten und Lifte dieses Tages im Sammelheft.
             if (r.sessionId != null) TaktSkiDayCard(sessionId: r.sessionId!),
           ];
@@ -2227,7 +2229,7 @@ class _ActivitySummaryState extends State<ActivitySummary> {
       case Arch.route || Arch.journey:
         // TAKT (Feature 21): Einzelne Ski-Abfahrten statt 1-km-Lauf-Splits.
         if (r.ski != null) {
-          return [TaktSkiRunsTab(ski: r.ski!)];
+          return [TaktSkiRunsTab(ski: r.ski!, sessionId: r.sessionId)];
         }
         if (isSkiSport(a.typeKey)) {
           final de = Localizations.localeOf(c).languageCode == 'de';

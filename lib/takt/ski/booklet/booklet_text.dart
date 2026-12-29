@@ -5,6 +5,7 @@ import '../../../l10n/decimal_text.dart' show displayFixed;
 import '../../../state/units_controller.dart';
 import '../../../ui2/screens/home_screen.dart' show unitsOf;
 import '../ski_live_view.dart' show formatSkiDist, formatSkiSpeed, skiSpeedUnit;
+import 'basemap_store.dart' show BasemapError;
 import 'booklet_models.dart';
 import 'osm_resort_client.dart' show ResortLoadError;
 
@@ -214,10 +215,10 @@ class BookletText {
   String get manage => _('Gebiet verwalten', 'Manage resort');
   String get rematch => _('Skitage neu abgleichen', 'Match ski days again');
   String get rematched => _('Abgleich fertig.', 'Matching done.');
-  String get updateMap => _('Karte aktualisieren', 'Update map');
-  String get updated => _('Karte ist aktuell.', 'Map is up to date.');
+  String get updateMap => _('Pisten aktualisieren', 'Update runs');
+  String get updated => _('Pisten sind aktuell.', 'Runs are up to date.');
   String asOf(int ms) =>
-      _('Kartenstand ${day(ms, year: true)}', 'Map from ${day(ms, year: true)}');
+      _('Stand ${day(ms, year: true)}', 'As of ${day(ms, year: true)}');
   String get remove => _('Gebiet entfernen', 'Remove resort');
   String get removeTitle => _('Gebiet entfernen?', 'Remove resort?');
   String get removeWhy => _(
@@ -229,6 +230,49 @@ class BookletText {
   String get removeNo => _('Behalten', 'Keep');
   String get failed => _('Das hat nicht geklappt', 'That did not work');
   String get failedWhy => _('Versuch es gleich nochmal.', 'Please try again.');
+
+  // Kartenbild (Feature 23)
+  String megabytes(int bytes) => '${displayFixed(bytes / 1e6, 1)} MB';
+  String about(int bytes) =>
+      '${_('ca.', 'about')} ${(bytes / 1e6).round().clamp(1, 999)} MB';
+  String get basemapWhy => _(
+      'Berge, Orte und Wege unter den Pisten, danach auch ohne Empfang. Takt '
+          'holt dafür einmal den Ausschnitt dieses Skigebiets von basemap.at. '
+          'Deine Strecken bleiben auf dem Handy.',
+      'Mountains, villages and paths below the runs, offline afterwards. Takt '
+          'fetches the area of this resort from basemap.at once. Your tracks '
+          'stay on this phone.');
+  String basemapLoad(int bytes) =>
+      _('Karte laden · ${about(bytes)}', 'Load map · ${about(bytes)}');
+  String basemapMore(int bytes) =>
+      _('Karte weiter laden · ${about(bytes)}', 'Resume map · ${about(bytes)}');
+  String get basemapRunning => _('Karte lädt …', 'Loading map …');
+  String get basemapStop => _('Laden anhalten', 'Pause loading');
+  String basemapCount(int done, int total) =>
+      _('$done von $total Kartenteilen', '$done of $total map tiles');
+  String get basemapRemove => _('Kartenbild entfernen', 'Remove map image');
+  String basemapSize(int bytes) => _('${megabytes(bytes)} auf dem Handy',
+      '${megabytes(bytes)} on this phone');
+  String get basemapRemoveWhy => _(
+      'Danach siehst du wieder nur die Linien. Pisten, Haken und Zeiten '
+          'bleiben.',
+      'You will see only the lines again. Runs, ticks and times stay.');
+  String basemapReady(String name) =>
+      _('$name ist geladen', '$name is loaded');
+  String get basemapSkip => _('Ohne Karte weiter', 'Continue without map');
+  String basemapError(BasemapError e) => switch (e) {
+        BasemapError.offline => _(
+            'Keine Verbindung. Was schon da ist, bleibt.',
+            'No connection. What you have is kept.'),
+        BasemapError.busy => _(
+            'Der Kartenserver antwortet gerade nicht richtig. Probier es '
+                'später nochmal.',
+            'The map server is not responding properly. Try again later.'),
+        BasemapError.storage => _(
+            'Die Karte lässt sich nicht speichern. Ist noch Platz auf dem '
+                'Handy?',
+            'The map cannot be saved. Is there space left on the phone?'),
+      };
 
   // Einstiege
   String loaded(int n) => de

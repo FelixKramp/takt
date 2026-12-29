@@ -90,8 +90,12 @@ class TaktHeader extends StatelessWidget {
 }
 
 extension on TaktHeader {
-  Widget _name(P p) => Text(name.toLowerCase(),
-      maxLines: 1, overflow: TextOverflow.ellipsis, style: F.t2.copyWith(color: p.ink));
+  Widget _name(P p) {
+    final text = Text(name.toLowerCase(),
+        maxLines: 1, overflow: TextOverflow.ellipsis, style: F.t2.copyWith(color: p.ink));
+    // Feature 23: „abfahrt 4“ trägt eine Zahl, die dem Displaystreifen ausweicht.
+    return name.contains(RegExp(r'\d')) ? StripeDodge(line: true, child: text) : text;
+  }
 }
 
 class TaktHeaderArrow extends StatelessWidget {

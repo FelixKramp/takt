@@ -14,6 +14,7 @@ import '../../../data/db.dart';
 import '../../../gps/route_models.dart';
 import '../../../sync/reset_gate.dart';
 import '../ski_models.dart';
+import 'basemap_store.dart';
 import 'booklet_models.dart';
 import 'off_main.dart';
 import 'piste_matcher.dart' as matcher;
@@ -258,6 +259,8 @@ abstract final class BookletStore {
           }
         });
         revision.value++;
+        // Feature 23: Das Kartenbild liegt in Dateien daneben.
+        await BasemapStore.instance.remove(resortId);
       });
 
   /// Gleicht alle Skitage mit allen Gebieten (oder nur [resortId]) ab.

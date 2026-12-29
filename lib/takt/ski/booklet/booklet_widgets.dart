@@ -1,6 +1,7 @@
 // Feature 22 – Bausteine des Pisten-Sammelhefts: Pistenschild, Haken, Zeile,
 // Fortschrittskarte und Detailblatt.
 
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
@@ -11,6 +12,10 @@ import '../../../ui2/theme.dart';
 import '../../look.dart';
 import '../../pult_tokens.dart';
 import '../../stripe/stripe.dart';
+import '../run/run_screen.dart' show openRun;
+import '../run/run_source.dart';
+import '../run/run_track.dart' show runForRide;
+import '../ski_models.dart' show SkiAnalysis;
 import 'booklet_map.dart' show pisteInk;
 import 'booklet_models.dart';
 import 'booklet_store.dart' show BookletData;
@@ -400,7 +405,7 @@ Future<T?> showBookletSheet<T>(BuildContext c, Widget child) =>
     );
 
 /// Detail einer Piste oder eines Lifts: Haken, Bestwerte, alle Fahrten.
-class BookletDetailSheet extends StatelessWidget {
+class BookletDetailSheet extends StatefulWidget {
   const BookletDetailSheet({
     super.key,
     required this.data,
@@ -415,10 +420,66 @@ class BookletDetailSheet extends StatelessWidget {
   final VoidCallback onToggle;
 
   @override
+  State<BookletDetailSheet> createState() => _BookletDetailSheetState();
+}
+
+class _BookletDetailSheetState extends State<BookletDetailSheet> {
+  /// Feature 23 (B4): Fahrten, zu denen es eine erkannte Abfahrt gibt.
+  final _linked = <(String, int)>{};
+  bool _opening = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.item is ResortPiste) unawaited(_link());
+  }
+
+  /// Rechnet die Skitage dieser Piste nacheinander nach, neueste zuerst.
+  Future<void> _link() async {
+    final i = widget.item;
+    final rides = [
+      for (final r in widget.data.value.checkins.reversed)
+        if (r.kind == i.kind && r.itemId == i.id) r,
+    ];
+    for (final id in {for (final r in rides) r.sessionId}) {
+      if (!mounted) return;
+      final day = await _day(id);
+      if (day == null || !mounted) continue;
+      setState(() => _linked.addAll([
+            for (final r in rides)
+              if (r.sessionId == id &&
+                  runForRide(day, r.tsMs, r.durationMs) != null)
+                (id, r.tsMs),
+          ]));
+    }
+  }
+
+  Future<SkiAnalysis?> _day(String sessionId) async {
+    try {
+      return await RunSource.instance.day(context, sessionId);
+    } catch (_) {
+      return null; // Die Fahrt bleibt dann einfach nicht antippbar.
+    }
+  }
+
+  Future<void> _openRide(BookletCheckin r) async {
+    if (_opening) return;
+    _opening = true;
+    final day = await _day(r.sessionId);
+    final run =
+        day == null ? null : runForRide(day, r.tsMs, r.durationMs);
+    _opening = false;
+    if (run == null || !mounted) return;
+    unawaited(
+        openRun(context, day: day!, run: run, sessionId: r.sessionId));
+  }
+
+  @override
   Widget build(BuildContext c) => ValueListenableBuilder(
-        valueListenable: data,
+        valueListenable: widget.data,
         builder: (c, d, _) {
-          final p = P.of(c), t = BookletText.of(c), i = item;
+          final p = P.of(c), t = BookletText.of(c), i = widget.item;
+          final season = widget.season;
           final g = d.progress(season).of(i);
           final best = g.best, speed = g.bestSpeedMps;
           return BookletSheetFrame(children: [
@@ -472,7 +533,7 @@ class BookletDetailSheet extends StatelessWidget {
               key: const ValueKey('booklet-toggle'),
               icon: g.done ? LucideIcons.x : LucideIcons.check,
               soft: g.done,
-              onTap: onToggle,
+              onTap: widget.onToggle,
             ),
             if (i is ResortPiste && i.timedLine == null) ...[
               const SizedBox(height: S.x4),
@@ -514,7 +575,8 @@ class BookletDetailSheet extends StatelessWidget {
       BookletCheckin? best) {
     final sec = r.durationSec, bestSec = best?.durationSec;
     final isBest = identical(r, best);
-    return Container(
+    final open = _linked.contains((r.sessionId, r.tsMs));
+    final row = Container(
       padding: const EdgeInsets.symmetric(vertical: S.x3),
       decoration:
           BoxDecoration(border: Border(top: BorderSide(color: p.line))),
@@ -559,7 +621,22 @@ class BookletDetailSheet extends StatelessWidget {
             ],
           ),
         ],
+        // Der Platz ist immer da, damit nichts springt, wenn der Pfeil kommt.
+        if (i is ResortPiste)
+          SizedBox(
+            width: 22,
+            child: open
+                ? Icon(LucideIcons.chevronRight, size: 18, color: p.ink3)
+                : null,
+          ),
       ]),
     );
+    return open
+        ? Pressable(
+            key: ValueKey('booklet-ride-${r.tsMs}'),
+            onTap: () => unawaited(_openRide(r)),
+            child: row,
+          )
+        : row;
   }
 }

@@ -17,6 +17,7 @@ import 'package:openstrap_edge/takt/ski/booklet/osm_resort_client.dart';
 import 'package:openstrap_edge/takt/stripe/stripe.dart';
 import 'package:openstrap_edge/ui2/grammar.dart' show SubTabs;
 
+import 'support/basemap_fake.dart';
 import 'support/booklet_digits.dart';
 import 'support/booklet_sample.dart';
 
@@ -351,7 +352,7 @@ void main() {
     testWidgets('A1/A8: Netz erst nach einem Tipp, dann laden und schließen',
         (t) async {
       _size(t, const Size(360, 1200));
-      final b = _Backend();
+      final b = _Backend(), m = FakeBasemap();
       String? got;
       await t.pumpWidget(_app(Builder(
         builder: (c) => TextButton(
@@ -368,10 +369,54 @@ void main() {
       expect(find.text('Musterberg'), findsOneWidget);
       expect(find.text('hier'), findsOneWidget);
       await t.tap(find.text('Laden'));
-      await t.pumpAndSettle();
+      await FakeBasemap.settle(t);
       expect(b.installed, ['way/1']);
+      // Feature 23: danach die Frage nach dem Kartenbild, noch ohne Anfrage.
+      expect(m.asked, isEmpty);
+      expect(got, isNull);
+      await t.tap(find.byKey(const ValueKey('basemap-skip')));
+      await t.pumpAndSettle();
       expect(got, 'way/1');
     });
+
+    for (final (what, end) in [
+      ('wegwischen', false),
+      ('Karte laden', true),
+    ]) {
+      testWidgets('B1 (Feature 23): nach dem Laden $what, Gebiet ist da',
+          (t) async {
+        _size(t, const Size(360, 1200));
+        final b = _Backend(), m = FakeBasemap();
+        String? got;
+        await t.pumpWidget(_app(Builder(
+          builder: (c) => TextButton(
+            onPressed: () async => got = await openResortSearch(c, backend: b),
+            child: const Text('auf'),
+          ),
+        ), scale: 1.3));
+        await t.tap(find.text('auf'));
+        await t.pumpAndSettle();
+        await t.tap(find.byKey(const ValueKey('booklet-near-last')));
+        await t.pumpAndSettle();
+        await t.tap(find.text('Laden'));
+        await FakeBasemap.settle(t);
+        await expectDigitsDodge(t);
+        if (end) {
+          await t.tap(find.byKey(const ValueKey('basemap-load')));
+          await t.pump();
+          expect(m.store.statusOf(sampleResort())!.running, isTrue);
+          await m.finish(t, sampleResort());
+          expect(m.asked, isNotEmpty);
+          expect(m.store.statusOf(sampleResort())!.error, isNull);
+        } else {
+          await t.tapAt(const Offset(180, 10));
+        }
+        await t.pumpAndSettle();
+        expect(find.byType(TaktResortSearchSheet), findsNothing);
+        expect(got, 'way/1');
+        expect(m.asked.isEmpty, !end);
+      });
+    }
 
     testWidgets('A1: Fehler bleibt wiederholbar', (t) async {
       _size(t, const Size(360, 1200));
