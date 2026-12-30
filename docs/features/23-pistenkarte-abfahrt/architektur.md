@@ -11,7 +11,7 @@
 | OpenTopoMap | kleiner Spendenserver, nicht für Pakete gedacht |
 | Eigenes Relief aus Höhendaten | keine Orte und Namen, deutlich mehr Bau |
 
-Gemessen (Stufen 12–15, ab 15 nur 200 m um Pisten und Lifte): kleines Gebiet 80 Kacheln / 3,4 MB, großes 220 Kacheln / 9,5 MB.
+Gemessen (Stufen 12–15, ab 15 nur 200 m um Pisten und Lifte): kleines Gebiet 72 Kacheln / 3,1 MB, großes 223 Kacheln / 9,8 MB. Die groben Stufen reichen weit genug über das Gebiet hinaus, dass die Karte auch quer gehalten den Rahmen füllt.
 
 ## Bausteine (`lib/takt/ski/`)
 | Teil | Aufgabe |

@@ -2,6 +2,7 @@
 // ein Punkt, der auf beiden gemeinsam läuft, von Hand oder abgespielt.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/scheduler.dart';
@@ -195,12 +196,14 @@ class _TaktRunScreenState extends State<TaktRunScreen>
 
   Widget _map(P p, RunText x) {
     final pistes = _place?.pistes ?? const <RunPiste>[];
+    // Quer gehalten höchstens der halbe Schirm, sonst wäre nur Karte zu sehen.
+    final screen = MediaQuery.sizeOf(context);
     return Surface(
       key: const ValueKey('run-map-card'),
       pad: EdgeInsets.zero,
       child: Column(children: [
         AspectRatio(
-          aspectRatio: 1.2,
+          aspectRatio: math.max(1.2, screen.width / screen.height * 2),
           child: _RunMap(
             track: _track,
             place: _place,
@@ -283,10 +286,11 @@ class _TaktRunScreenState extends State<TaktRunScreen>
                   child: Text(v ?? '–', style: Pult.digits(20, ink)),
                 ),
               ),
-              Text(label,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: F.over.copyWith(color: p.ink2)),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                alignment: Alignment.centerLeft,
+                child: Text(label, style: F.over.copyWith(color: p.ink2)),
+              ),
             ],
           ),
         );
@@ -406,7 +410,7 @@ class _TaktRunScreenState extends State<TaktRunScreen>
     final t = _track;
     final rows = [
       if (t.fastest case final i?)
-        ('fastest', x.fastest, x.t.speed(t.speedMps[i]!), i),
+        ('fastest', x.fastest, x.t.speed(t.run.maxSpeedMps!), i),
       if (t.steepest case final i?)
         ('steepest', x.steepest, '${t.slopeDeg[i]!.round()}°', i),
       if (t.halt case final h?)

@@ -145,9 +145,13 @@ so to be specific about it:
   merely asked not to.
 - **No map tiles are fetched to show a route.** A route is drawn on your phone
   from your own points. Opening a route contacts no tile provider, so it tells
-  nobody which part of the world you are looking at. The only map image in Takt
-  is the one of a ski resort in Austria, downloaded once when you tap "Load
-  map" (see the note at the top) and read from your phone after that.
+  nobody which part of the world you are looking at. A map image is fetched in
+  two cases only, both started by you: the map of a ski resort in Austria, once
+  when you tap "Load map" (see the note at the top), and the background of a
+  share card when you turn on "Draw the real map" there. That switch is off by
+  default. While it is on, preparing a card asks openstreetmap.org for the map
+  around your route, so its servers see your IP address and that area, but not
+  the route itself.
 - **The one exception is you.** If you tap Share on a workout, the image you
   are shown includes a picture of your route, and whatever you send it to
   receives it. That is your choice, you see the image before it is sent, and it

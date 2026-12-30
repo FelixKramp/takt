@@ -130,6 +130,22 @@ void main() {
           isNull);
     });
 
+    test('im Halt steht das Tempo auf null, danach gleich wieder richtig', () {
+      final t = _track(const [Leg(30, 12, 15), Leg(18, 0, 0), Leg(30, 12, 15)]);
+      final i = t.halt!.index, from = t.playS[i], to = t.playS[i + 1];
+      expect(to - from, greaterThan(15));
+      expect(t.speedMps[i], 0);
+      // Beim Abspielen bis zum Losfahren, nicht nur die erste Hälfte.
+      for (var s = from; s < to - .1; s += .5) {
+        expect(t.speedMps[t.nearest(s)], 0, reason: '$s s');
+      }
+      expect(t.speedMps[t.nearest(to)], 12);
+      expect(t.speedMps[i - 1], 12);
+      // Langsames Fahren mit seltenem GPS ist kein Stehen.
+      expect(_track(const [Leg(30, 12, 15), Leg(40, 2, 15), Leg(30, 12, 15)])
+          .speedMps, isNot(contains(0)));
+    });
+
     test('GPS-Zittern beim Stehen beendet den Halt nicht', () {
       final pts = skiDayPoints([
         const [Leg(30, 12, 15), Leg(18, 0, 0), Leg(30, 12, 15)],
@@ -174,6 +190,28 @@ void main() {
     expect(t.run.maxSpeedMps, 16);
     expect(t.fastest, isNot(i));
     expect(t.speedMps[i], isNull);
+  });
+
+  test('B6: auch bei gleichmäßigem Tempo gibt es eine schnellste Stelle', () {
+    // Der Weg über Grund ergibt hier etwas mehr als jede einzelne Messung.
+    final day = analyzeSkiSession(points: [
+      for (final (i, p) in skiDayPoints([
+        const [Leg(60, 14, 15)],
+      ]).indexed)
+        RoutePoint(
+          seq: i,
+          tsMs: p.tsMs,
+          lat: p.lat,
+          lng: p.lng,
+          alt: p.alt,
+          accuracy: 5,
+          speed: p.speed == 14 ? 13.8 : p.speed,
+        ),
+    ])!;
+    final t = RunTrack.of(day, day.runs.single);
+    expect(t.run.maxSpeedMps, closeTo(14, .1));
+    expect(t.fastest, isNotNull);
+    expect(t.speedMps[t.fastest!], 13.8);
   });
 
   test('B6: Zeit je Tempobereich ergibt genau 100 Prozent', () {
@@ -256,6 +294,26 @@ void main() {
     expect(t.slopeDeg.sublist(a, b), everyElement(isNull));
     expect(t.slopeDeg[a - 1], isNotNull);
     expect(t.slopeDeg[b], isNotNull);
+  });
+
+  test('B7: kommt das GPS nur alle 12 Sekunden, ist das noch keine Lücke', () {
+    final all = skiDayPoints(const [[Leg(240, 12, 12)], [Leg(240, 12, 12)]]);
+    final few = <RoutePoint>[];
+    for (final p in all) {
+      if (few.isEmpty || p.tsMs - few.last.tsMs >= 12000) few.add(p);
+    }
+    final day = analyzeSkiSession(points: few)!;
+    expect(day.runs, hasLength(2));
+    for (final r in day.runs) {
+      final t = RunTrack.of(day, r);
+      expect(t.gap, everyElement(isFalse));
+      expect(r.maxSlopeDeg, closeTo(12, 2));
+    }
+    // Ein echter Aussetzer fällt auch hier auf.
+    final from = few.indexWhere((p) => p.tsMs > day.runs.last.startTsMs) + 5;
+    final hole = analyzeSkiSession(
+        points: [...few.take(from), ...few.skip(from + 4)])!;
+    expect(RunTrack.of(hole, hole.runs.last).gap.where((g) => g), hasLength(1));
   });
 
   test('B7: ein Tag mit 22 000 Punkten ist sofort gerechnet', () {

@@ -12,6 +12,7 @@
 
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter/foundation.dart';
 import 'package:http/http.dart' as http;
@@ -79,9 +80,11 @@ class BasemapStore extends ChangeNotifier {
     Future<Directory> Function()? root,
     http.Client Function()? client,
     Duration? retryDelay,
+    Duration? timeout,
   })  : _root = root ?? _appFolder,
         _client = client ?? http.Client.new,
-        _retryDelay = retryDelay ?? const Duration(seconds: 1);
+        _retryDelay = retryDelay ?? const Duration(seconds: 1),
+        _timeout = timeout ?? const Duration(seconds: 25);
 
   /// In Tests ersetzt.
   static BasemapStore instance = BasemapStore();
@@ -95,7 +98,7 @@ class BasemapStore extends ChangeNotifier {
 
   final Future<Directory> Function() _root;
   final http.Client Function() _client;
-  final Duration _retryDelay;
+  final Duration _retryDelay, _timeout;
 
   /// Ordner je Gebiet → vorhandene Kacheln mit Größe in Byte.
   final _have = <String, Map<TileId, int>>{};
@@ -233,12 +236,16 @@ class BasemapStore extends ChangeNotifier {
       }
     }
 
-    await Future.wait([for (var i = 0; i < _parallel; i++) worker()]);
-    // Lauter leere Kacheln: Der Anbieter hat etwas umgestellt.
-    if (!job.stopped && have.isNotEmpty && have.values.every((n) => n == 0)) {
-      await _drop(folder);
-      throw const _Stop(BasemapError.busy);
+    var empty = false;
+    try {
+      await Future.wait([for (var i = 0; i < _parallel; i++) worker()]);
+    } finally {
+      // Lauter leere Kacheln: Der Anbieter hat etwas umgestellt. Blieben sie
+      // liegen, hätte die Karte dort für immer Löcher.
+      empty = have.isNotEmpty && have.values.every((n) => n == 0);
+      if (empty) await _drop(folder);
     }
+    if (empty && !job.stopped) throw const _Stop(BasemapError.busy);
   }
 
   static Future<void> _save(String path, Uint8List bytes) async {
@@ -257,29 +264,43 @@ class BasemapStore extends ChangeNotifier {
         'google3857/${t.z}/${t.y}/${t.x}.jpeg');
     for (var last = false;; last = true) {
       var error = BasemapError.busy;
+      final abort = Completer<void>();
       try {
-        final res = await client.get(uri, headers: {
-          'User-Agent': kSkiUserAgent,
-        }).timeout(const Duration(seconds: 25));
-        if (res.statusCode == 404) return Uint8List(0);
-        final b = res.bodyBytes;
-        if (res.statusCode == 200 && _isJpeg(b)) return b;
+        final req = http.AbortableRequest('GET', uri, abortTrigger: abort.future)
+          ..headers['User-Agent'] = kSkiUserAgent;
+        final (code, b) = await _read(client, req).timeout(_timeout);
+        if (code == 404) return Uint8List(0);
+        if (code == 200 && _isJpeg(b)) return b;
       } on TimeoutException {
         error = BasemapError.offline;
       } on IOException {
         error = BasemapError.offline;
       } on http.ClientException {
         error = BasemapError.offline;
+      } finally {
+        // Beendet, was nach einer Zeitüberschreitung noch offen ist.
+        abort.complete();
       }
       if (last || job.stopped) throw _Stop(error);
       await Future<void>.delayed(_retryDelay);
     }
   }
 
+  /// Liest höchstens bis [_maxBytes], alles darüber ist keine Kachel.
+  static Future<(int, Uint8List)> _read(
+      http.Client client, http.BaseRequest req) async {
+    final res = await client.send(req);
+    final out = BytesBuilder(copy: false);
+    await for (final chunk in res.stream) {
+      out.add(chunk);
+      if (out.length > _maxBytes) return (0, Uint8List(0));
+    }
+    return (res.statusCode, out.takeBytes());
+  }
+
   /// Ganz angekommen und wirklich ein Bild, keine Anmeldeseite im WLAN.
   static bool _isJpeg(Uint8List b) =>
       b.length > 100 &&
-      b.length <= _maxBytes &&
       b[0] == 0xFF &&
       b[1] == 0xD8 &&
       b[b.length - 2] == 0xFF &&

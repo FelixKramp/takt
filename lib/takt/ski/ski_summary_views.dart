@@ -505,11 +505,15 @@ class _SkiRouteCard extends StatelessWidget {
                 (de ? 'Lift' : 'Lift', p.ink3),
               ],
               footnote: selected == null
-                  ? (de
-                      ? 'Abfahrten nach Tempo gefärbt, Lifte gestrichelt. '
-                          'Tippe auf eine Abfahrt, um sie zu öffnen.'
-                      : 'Runs coloured by speed, lifts dashed. Tap a run to '
-                          'open it.')
+                  ? [
+                      de
+                          ? 'Abfahrten nach Tempo gefärbt, Lifte gestrichelt.'
+                          : 'Runs coloured by speed, lifts dashed.',
+                      if (ski.runs.isNotEmpty)
+                        de
+                            ? 'Tippe auf eine Abfahrt, um sie zu öffnen.'
+                            : 'Tap a run to open it.',
+                    ].join(' ')
                   : '${de ? 'Abfahrt' : 'Run'} ${selected.index}: '
                       '${formatSkiVert(selected.verticalDropM, u)} ${skiVertUnit(u)}'
                       '${selected.maxSpeedMps != null ? ' · Max ${formatSkiSpeed(selected.maxSpeedMps!, u)} $spUnit' : ''}',

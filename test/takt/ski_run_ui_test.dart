@@ -2,8 +2,10 @@
 import 'dart:ui' show SemanticsAction, SemanticsActionEvent;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show RenderParagraph;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/journal_fields.dart' show formatMinuteOfDay;
+import 'package:openstrap_edge/gps/route_models.dart';
 import 'package:openstrap_edge/l10n/app_localizations.dart';
 import 'package:openstrap_edge/takt/look.dart';
 import 'package:openstrap_edge/takt/ski/booklet/basemap_layer.dart';
@@ -14,6 +16,7 @@ import 'package:openstrap_edge/takt/ski/run/run_painters.dart';
 import 'package:openstrap_edge/takt/ski/run/run_screen.dart';
 import 'package:openstrap_edge/takt/ski/run/run_source.dart';
 import 'package:openstrap_edge/takt/ski/run/run_track.dart';
+import 'package:openstrap_edge/takt/ski/ski_analyzer.dart';
 import 'package:openstrap_edge/takt/ski/ski_models.dart';
 import 'package:openstrap_edge/takt/ski/ski_summary_views.dart';
 import 'package:openstrap_edge/takt/stripe/stripe.dart';
@@ -174,6 +177,28 @@ void main() {
     expect(t.widget<TaktRunScreen>(find.byType(TaktRunScreen)).run.index, 3);
   });
 
+  testWidgets('B4: zum Antippen lädt die Karte nur ein, wenn es Abfahrten gibt',
+      (t) async {
+    _size(t, const Size(390, 2400));
+    FakeBasemap();
+    // Ohne Höhe erkennt Takt keine Abfahrten.
+    final flat = analyzeSkiSession(points: [
+      for (final p in skiDayPoints(const [_legs]))
+        RoutePoint(
+            seq: p.seq, tsMs: p.tsMs, lat: p.lat, lng: p.lng, speed: p.speed),
+    ])!;
+    expect(flat.runs, isEmpty);
+    for (final (ski, hint) in [(day, findsOneWidget), (flat, findsNothing)]) {
+      await t.pumpWidget(_app(_page(TaktSkiOverview(
+          key: ObjectKey(ski),
+          ski: ski,
+          route: [for (final _ in ski.profile) const Offset(.5, .5)]))));
+      await FakeBasemap.settle(t);
+      expect(_k('takt-ski-route-map'), findsOneWidget);
+      expect(find.textContaining('Tippe auf eine Abfahrt'), hint);
+    }
+  });
+
   testWidgets('B3: Skitag und Abfahrt liegen auf der geladenen Karte',
       (t) async {
     _size(t, const Size(390, 3200));
@@ -288,6 +313,15 @@ void main() {
       expect(_readout(t),
           '${(track.speedMps[i]! * 3.6).round()}|km/h|$alt|Höhe m|$deg°|'
           'Gefälle|${track.hr[i]}|Puls');
+    });
+
+    testWidgets('quer gehalten sind Karte und Abspielen zugleich zu sehen',
+        (t) async {
+      _size(t, const Size(860, 400));
+      await t.pumpWidget(_app(TaktRunScreen(day: day, run: run)));
+      await t.pump();
+      expect(t.getRect(_k('run-map')).height, greaterThan(150));
+      expect(t.getRect(_k('run-play')).bottom, lessThan(400));
     });
 
     testWidgets('Abspielen läuft zehnmal so schnell und hält an', (t) async {
@@ -514,6 +548,24 @@ void main() {
         TaktRunScreen(key: UniqueKey(), day: day, run: run)));
     await t.pumpAndSettle();
     expect(find.textContaining('kein GPS'), findsNothing);
+  });
+
+  testWidgets('B5: 360 px, 1,3× Schrift: die Beschriftungen bleiben ganz',
+      (t) async {
+    _size(t, const Size(360, 2400));
+    FakeBasemap();
+    await t.pumpWidget(_app(TaktRunScreen(day: day, run: run), scale: 1.3));
+    await t.pumpAndSettle();
+    final labels = find.descendant(
+        of: _k('run-readout'), matching: find.byType(RichText));
+    expect(labels, findsAtLeastNWidgets(8));
+    for (final e in labels.evaluate()) {
+      final r = e.renderObject! as RenderParagraph;
+      expect(r.didExceedMaxLines, isFalse, reason: r.text.toPlainText());
+      expect(r.getMaxIntrinsicWidth(double.infinity),
+          lessThanOrEqualTo(r.size.width + .5),
+          reason: r.text.toPlainText());
+    }
   });
 
   for (final mode in Brightness.values) {

@@ -41,13 +41,22 @@ class RunTrack {
 
     // Was der Analyzer als Ausreißer aussortiert hat, taucht nirgends auf.
     final top = run.maxSpeedMps;
-    final speed = [
+    final speed = <double?>[
       for (final p in s)
         p.speedMps == null || (top != null && p.speedMps! > top)
             ? null
             : p.speedMps,
     ];
-    final fastest = top == null ? -1 : speed.indexOf(top);
+    // Beim Stehen kommt kein neuer Punkt, der letzte trägt noch das Tempo vom
+    // Anbremsen.
+    for (var i = 1; i < n; i++) {
+      if (_stood(i, distM, dtMs, gap)) speed[i - 1] = 0;
+    }
+    int? fastest;
+    for (var i = 0; i < n; i++) {
+      final v = speed[i] ?? 0;
+      if (v > (fastest == null ? 0 : speed[fastest]!)) fastest = i;
+    }
 
     final slope = List<double?>.filled(n, null);
     int? steepest;
@@ -83,7 +92,7 @@ class RunTrack {
       [for (final p in s) p.hr],
       gap,
       dtMs,
-      fastest: fastest < 0 ? null : fastest,
+      fastest: fastest,
       steepest: steepest,
       halt: _longestHalt(pts, dtMs, gap),
     );
@@ -114,7 +123,10 @@ class RunTrack {
       (r, a) => (math.min(r.$1, a), math.max(r.$2, a)));
 
   /// Der Messpunkt, dessen Werte zur Zeit [s] gezeigt werden.
-  int nearest(double s) => _nearest(playS, s);
+  int nearest(double s) {
+    final i = _nearest(playS, s);
+    return s < playS[i] && _stood(i, distM, _dtMs, gap) ? i - 1 : i;
+  }
 
   int indexAtDist(double m) => _nearest(distM, m);
 
@@ -161,6 +173,14 @@ class RunTrack {
     }
     return out;
   }
+
+  /// Stand man zwischen dem Punkt [i] und dem davor?
+  static bool _stood(
+          int i, List<double> distM, List<int> dtMs, List<bool> gap) =>
+      i > 0 &&
+      !gap[i] &&
+      dtMs[i] > 5000 &&
+      distM[i] - distM[i - 1] < 1.2 * dtMs[i] / 1000;
 
   static RunHalt? _longestHalt(
       List<GeoPt> pts, List<int> dtMs, List<bool> gap) {

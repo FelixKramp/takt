@@ -54,7 +54,6 @@ List<TileId> basemapPlan(SkiResort r) {
   final tight = resortLinesBox(r);
   if (tight == null || !resortInAustria(r)) return const [];
   final box = tight.grow(300);
-  final wide = _filling(box);
   final near = <TileId>{};
   for (final i in <BookletItem>[...r.pistes, ...r.lifts]) {
     for (final l in i.lines) {
@@ -65,19 +64,26 @@ List<TileId> basemapPlan(SkiResort r) {
     }
   }
   return [
-    for (var z = kBasemapMinZoom; z <= _kAreaZoom; z++)
-      ...tilesIn(z < _kAreaZoom ? wide : box, z),
+    // Die gröbste Stufe trägt jede Ansicht, hochkant wie quer gehalten, samt
+    // Rand um die Linien. Das sind nur wenige Kacheln mehr.
+    ...{
+      ...tilesIn(_filling(box, tall: 2.2, edge: 1.2), kBasemapMinZoom),
+      ...tilesIn(_filling(box, wide: 5, edge: 1.2), kBasemapMinZoom),
+    },
+    ...tilesIn(_filling(box, tall: 1.9, wide: 1.35), kBasemapMinZoom + 1),
+    ...tilesIn(box, _kAreaZoom),
     ...near,
   ];
 }
 
 /// So weit reicht der Blick, wenn das Gebiet auf einem hochkanten Bildschirm
-/// oder in einer breiten Karte liegt.
-GeoBox _filling(GeoBox b) {
+/// ([tall]: Höhe zu Breite) oder in einer breiten Karte ([wide]: Breite zu
+/// Höhe) liegt, mindestens aber [edge] mal so weit wie das Gebiet.
+GeoBox _filling(GeoBox b, {double tall = 0, double wide = 0, double edge = 1}) {
   final k = math.cos(b.center.lat * math.pi / 180);
   final w = (b.maxLng - b.minLng) * k, h = b.maxLat - b.minLat;
-  final dh = math.max(0.0, w * 1.9 - h) / 2;
-  final dw = math.max(0.0, h * 1.35 - w) / 2 / k;
+  final dh = (math.max(h * edge, w * tall) - h) / 2;
+  final dw = (math.max(w * edge, h * wide) - w) / 2 / k;
   return GeoBox(b.minLat - dh, b.minLng - dw, b.maxLat + dh, b.maxLng + dw);
 }
 
@@ -103,20 +109,15 @@ int basemapBytes(Iterable<TileId> tiles) =>
 class MercatorFrame {
   MercatorFrame._(this.size, this._x0, this._y0, this.scale);
 
-  /// [square]: nutzt nur das mittige Quadrat, wie die Skitag-Karte ohne
-  /// Kartenbild.
-  factory MercatorFrame.fit(GeoBox box, Size size,
-      {double pad = 0, bool square = false}) {
+  factory MercatorFrame.fit(GeoBox box, Size size, {double pad = 0}) {
     final a = tileXY(box.maxLat, box.minLng, 0);
     final b = tileXY(box.minLat, box.maxLng, 0);
     // Weniger als etwa 80 m Ausschnitt gäbe nur Matsch.
     const min = 3e-6;
     final w = math.max(min, b.x - a.x), h = math.max(min, b.y - a.y);
-    final side = size.shortestSide;
-    final fit = square ? Size(side, side) : size;
     final s = math.max(
         1.0,
-        math.min((fit.width - 2 * pad) / w, (fit.height - 2 * pad) / h));
+        math.min((size.width - 2 * pad) / w, (size.height - 2 * pad) / h));
     return MercatorFrame._(
       size,
       (a.x + b.x) / 2 - size.width / 2 / s,

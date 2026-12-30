@@ -1,6 +1,7 @@
 // Feature 21 – Unit-Tests für Ski-/Snowboard-Analyse, RouteTracker-Limit & DB.
 
 import 'dart:async';
+import 'dart:math' as math;
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/db.dart';
@@ -349,4 +350,44 @@ void main() {
     expect(res.totalVerticalDropM, greaterThan(550));
     expect(res.maxSpeedMps, greaterThan(22.0));
   });
+
+  test('A2: Setzt das GPS in der Gondel immer wieder aus, bleibt es ein Lift', () {
+    final rnd = math.Random(7);
+    var alone = 0;
+    for (var day = 0; day < 20; day++) {
+      final pts = _patchyGondola(rnd);
+      final res = analyzeSkiSession(points: pts)!;
+      expect(res.runCount, 1, reason: 'Tag $day');
+      expect(res.liftCount, 1, reason: 'Tag $day');
+      alone += res.profile.where((q) => q.gap).length;
+    }
+    expect(alone, greaterThan(20)); // sonst prüft der Test nichts
+  });
+}
+
+/// Zwölf Minuten Gondel mit Punkten alle 2 bis 50 s und schwankender
+/// GPS-Höhe, danach eine Abfahrt mit einem Punkt je Sekunde.
+List<RoutePoint> _patchyGondola(math.Random rnd) {
+  final pts = <RoutePoint>[];
+  final t0 = DateTime(2026, 12, 26, 9, 0).millisecondsSinceEpoch;
+  void fix(double sec, double m, double alt, double v, double noise) =>
+      pts.add(RoutePoint(
+        seq: pts.length,
+        tsMs: t0 + (sec * 1000).round(),
+        lat: 47.26 + m / 111195,
+        lng: 11.4,
+        alt: alt + (rnd.nextDouble() - .5) * noise,
+        accuracy: 8,
+        speed: v,
+      ));
+  var next = 0.0;
+  for (var s = 0.0; s <= 720; s++) {
+    if (s < next) continue;
+    fix(s, s * 5, 1200 + s * 1.1, 5, 12);
+    next = s + 2 + math.min(48, -math.log(1 - rnd.nextDouble()) * 12);
+  }
+  for (var s = 0.0; s <= 300; s++) {
+    fix(780 + s, 3600 - s * 12, 1992 - s * 2.6, 12, 2);
+  }
+  return pts;
 }

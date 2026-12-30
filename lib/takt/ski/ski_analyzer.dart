@@ -37,22 +37,28 @@ SkiAnalysis? analyzeSkiSession({
         maxSpeedMps: kSkiMaxPlausibleSpeedMps)) {
       gaps[i] = d > 15;
     } else {
-      gaps[i] = dt > 10000 && d > 60;
+      gaps[i] = dt > 10000 && d > 60 && dt > 3 * _usualStepMs(points, i);
       segDists[i] = d;
       totalDist += d;
     }
   }
 
   // 2) Höhenreihe auflösen (Barometer bevorzugt, sonst geglättete GPS-Höhe).
-  final (:alts, :source) = _resolveAltitudes(points, telemetry, gaps);
+  // Lift und Abfahrt trennt die durchgehend geglättete Reihe: Setzt das GPS in
+  // der Gondel immer wieder aus, wäre sonst jedes Stück ein eigener Lift. Alles
+  // Gezeigte glättet nie über eine Lücke, sonst entstünde dort ein Steilstück.
+  final (:raw, :window, :source) = _resolveAltitudes(points, telemetry);
+  final flow = raw == null ? null : _smoothAltitudes(raw, window);
+  final alts =
+      raw == null ? null : _smoothAltitudes(raw, window, gaps: gaps);
 
   // 3) Geschwindigkeit pro Punkt (Doppler bevorzugt, sonst 2-Punkt-Fallback).
   final speeds = _resolveSpeeds(points);
 
   // 4) Segmentierung: Abfahrt / Lift / Pause.
-  final pointKinds = _classifyPoints(points, alts, speeds, segDists);
-  final rawSegments = _buildRawSegments(points, alts, segDists, pointKinds);
-  final mergedSegments = _mergeSegments(points, alts, segDists, rawSegments);
+  final pointKinds = _classifyPoints(points, flow, speeds, segDists);
+  final rawSegments = _buildRawSegments(points, flow, segDists, pointKinds);
+  final mergedSegments = _mergeSegments(points, flow, segDists, rawSegments);
 
   // 5) Gültige Abfahrten & Lifte zählen und Run-Objekte bauen.
   final runs = <SkiRun>[];
@@ -245,10 +251,10 @@ SkiAnalysis? analyzeSkiSession({
 
 // ── Höhen-Auflösung ────────────────────────────────────────────────────────
 
-({List<double>? alts, SkiAltitudeSource source}) _resolveAltitudes(
+/// Höhe je Punkt, noch ungeglättet, und wie breit sie zu glätten ist.
+({List<double>? raw, int window, SkiAltitudeSource source}) _resolveAltitudes(
   List<RoutePoint> pts,
   SkiTelemetryData? telemetry,
-  List<bool> gaps,
 ) {
   final gpsRaw = [for (final p in pts) p.alt];
   final validGps = [for (final a in gpsRaw) if (a != null && a.isFinite) a];
@@ -302,24 +308,30 @@ SkiAnalysis? analyzeSkiSession({
           matched[i] != null ? anchor + matched[i]! : gpsRaw[i],
       ]);
       if (filled != null) {
-        return (alts: _smoothAltitudes(filled, gaps, window: 3),
-            source: SkiAltitudeSource.barometer);
+        return (raw: filled, window: 3, source: SkiAltitudeSource.barometer);
       }
     }
   }
 
   // Fallback: GPS-Höhe (mindestens 50 % gültige Punkte).
   if (validGps.length * 2 < pts.length) {
-    return (alts: null, source: SkiAltitudeSource.none);
+    return (raw: null, window: 0, source: SkiAltitudeSource.none);
   }
   final filled = _interpolateNulls(gpsRaw);
   if (filled == null) {
-    return (alts: null, source: SkiAltitudeSource.none);
+    return (raw: null, window: 0, source: SkiAltitudeSource.none);
   }
-  return (
-    alts: _smoothAltitudes(filled, gaps, window: 5),
-    source: SkiAltitudeSource.gps,
-  );
+  return (raw: filled, window: 5, source: SkiAltitudeSource.gps);
+}
+
+/// Üblicher Abstand der Punkte rund um den Schritt zu [i]. Kommt das GPS dort
+/// ohnehin nur alle paar Sekunden, ist das noch keine Lücke.
+int _usualStepMs(List<RoutePoint> pts, int i) {
+  final near = [
+    for (var k = math.max(1, i - 5); k <= math.min(pts.length - 1, i + 5); k++)
+      if (k != i) pts[k].tsMs - pts[k - 1].tsMs,
+  ]..sort();
+  return near.isEmpty ? 0 : near[near.length ~/ 2];
 }
 
 List<double>? _interpolateNulls(List<double?> raw) {
@@ -346,19 +358,20 @@ List<double>? _interpolateNulls(List<double?> raw) {
   return out;
 }
 
-/// Median- + sanfte Mittelwert-Glättung gegen GPS-Höhenrauschen. Über eine
-/// GPS-Lücke hinweg wird nicht geglättet, sonst entstünde dort ein Steilstück.
-List<double> _smoothAltitudes(List<double> raw, List<bool> gaps,
-    {int window = 5}) {
+/// Median- + sanfte Mittelwert-Glättung gegen GPS-Höhenrauschen, mit [gaps]
+/// nie über eine GPS-Lücke hinweg.
+List<double> _smoothAltitudes(List<double> raw, int window,
+    {List<bool>? gaps}) {
   if (raw.length <= 2) return List<double>.of(raw);
+  bool open(int i) => gaps != null && gaps[i];
   final half = window ~/ 2;
   final med = List<double>.filled(raw.length, 0);
   for (var i = 0; i < raw.length; i++) {
     var lo = i, hi = i;
-    while (lo > 0 && i - lo < half && !gaps[lo]) {
+    while (lo > 0 && i - lo < half && !open(lo)) {
       lo--;
     }
-    while (hi < raw.length - 1 && hi - i < half && !gaps[hi + 1]) {
+    while (hi < raw.length - 1 && hi - i < half && !open(hi + 1)) {
       hi++;
     }
     final slice = raw.sublist(lo, hi + 1)..sort();
@@ -368,9 +381,9 @@ List<double> _smoothAltitudes(List<double> raw, List<bool> gaps,
   out[0] = med[0];
   out[raw.length - 1] = med[raw.length - 1];
   for (var i = 1; i < raw.length - 1; i++) {
-    out[i] = 0.25 * med[gaps[i] ? i : i - 1] +
+    out[i] = 0.25 * med[open(i) ? i : i - 1] +
         0.5 * med[i] +
-        0.25 * med[gaps[i + 1] ? i : i + 1];
+        0.25 * med[open(i + 1) ? i : i + 1];
   }
   return out;
 }

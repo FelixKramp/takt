@@ -98,12 +98,32 @@ void main() {
       expect(basemapBytes(plan), inInclusiveRange(1500000, 6000000));
     });
 
-    test('B1: auch hochkant und quer bleibt neben dem Gebiet kein Loch', () {
+    test('B1: hochkant ist auch neben dem Gebiet die feinere Karte da', () {
       final r = sampleResort(), set = basemapPlan(r).toSet();
       for (final size in [const Size(380, 700), const Size(380, 260)]) {
         final f = MercatorFrame.fit(resortLinesBox(r)!, size, pad: 12);
         for (final t in f.tilesFor(Offset.zero & size, 13)) {
           expect(set, contains(t), reason: '$size $t');
+        }
+      }
+    });
+
+    test('B3: neben dem Gebiet bleibt kein Loch, auch quer gehalten', () {
+      // Verschoben, damit das Gebiet mal mitten, mal am Rand einer Kachel liegt.
+      for (var k = 0; k < 24; k++) {
+        final r = _movedTo(47.2 + (k % 6) * .013, 13.2 + (k ~/ 6) * .021);
+        final set = basemapPlan(r).toSet(), box = resortLinesBox(r)!;
+        for (final (size, pad) in const [
+          (Size(326, 210), 12.0), // Übersicht
+          (Size(411, 740), 12.0), // große Karte, hochkant und quer
+          (Size(860, 190), 12.0),
+          (Size(296, 280), 20.0), // Skitag, hochkant und quer
+          (Size(800, 280), 20.0),
+        ]) {
+          final f = MercatorFrame.fit(box, size, pad: pad);
+          for (final t in f.tilesFor(Offset.zero & size, 12)) {
+            expect(set, contains(t), reason: '$k $size $t');
+          }
         }
       }
     });
@@ -275,6 +295,71 @@ void main() {
       expect(s.covers(resort.box), isFalse);
     });
 
+    test('B1: nur leere Kacheln und dann angehalten oder offline: kein Rest',
+        () async {
+      for (final offline in [false, true]) {
+        final s = open();
+        final from = asked.length;
+        answer = (n, _) {
+          if (n < from + 10) return http.Response('', 404);
+          if (offline) throw const SocketException('weg');
+          s.stop(resort.id);
+          return http.Response('', 404);
+        };
+        await s.download(resort);
+        final st = s.statusOf(resort)!;
+        expect(st.done, 0, reason: 'offline: $offline');
+        expect(st.error, offline ? BasemapError.offline : null);
+      }
+      answer = null;
+      final s = open();
+      await s.download(resort);
+      expect(s.covers(resort.box), isTrue);
+    });
+
+    test('B1: eine riesige Antwort wird abgebrochen, nicht zu Ende geladen',
+        () async {
+      var sent = 0, calls = 0;
+      final s = BasemapStore(
+        root: () async => dir,
+        retryDelay: Duration.zero,
+        client: () => MockClient.streaming((r, _) async {
+          calls++;
+          return http.StreamedResponse(() async* {
+            for (var i = 0; i < 400; i++) {
+              sent += 100000;
+              yield Uint8List(100000);
+              await Future<void>.delayed(Duration.zero);
+            }
+          }(), 200);
+        }),
+      );
+      await s.download(resort);
+      expect(s.statusOf(resort)!.error, BasemapError.busy);
+      expect(s.statusOf(resort)!.done, 0);
+      expect(calls, inInclusiveRange(2, 4));
+      expect(sent / calls, lessThan(2.5e6));
+    });
+
+    test('B1: hängt der Anbieter, wird die Anfrage beendet und nicht vergessen',
+        () async {
+      for (final late in [false, true]) {
+        final c = _Hanging(afterHeader: late);
+        final s = BasemapStore(
+          root: () async => dir,
+          retryDelay: Duration.zero,
+          timeout: const Duration(milliseconds: 30),
+          client: () => c,
+        );
+        await s.download(resort);
+        expect(s.statusOf(resort)!.error, BasemapError.offline);
+        expect(c.opened, inInclusiveRange(2, 4));
+        await pumpEventQueue();
+        expect(c.open, 0, reason: 'nach dem Kopf: $late');
+        expect(c.most, 2);
+      }
+    });
+
     test('B1: Anhalten stoppt ohne Fehlermeldung und lässt Geladenes stehen',
         () async {
       final s = open();
@@ -345,4 +430,28 @@ void main() {
       expect(f.existsSync(), isFalse);
     });
   });
+}
+
+/// Ein Anbieter, der nie fertig wird. Zählt, was noch offen ist.
+class _Hanging extends http.BaseClient {
+  _Hanging({required this.afterHeader});
+  final bool afterHeader;
+  int opened = 0, open = 0, most = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    opened++;
+    most = math.max(most, ++open);
+    final end = switch (request) {
+      http.Abortable(:final abortTrigger) => abortTrigger,
+      _ => null,
+    };
+    final gone = Completer<List<int>>();
+    end?.then((_) {
+      open--;
+      gone.completeError(http.RequestAbortedException(request.url));
+    });
+    if (!afterHeader) await gone.future;
+    return http.StreamedResponse(Stream.fromFuture(gone.future), 200);
+  }
 }
