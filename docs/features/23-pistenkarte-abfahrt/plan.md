@@ -1,6 +1,6 @@
 # Plan: Echte Karte und Abfahrts-Seite
 
-Fortschritt: 8/9 Aufgaben · nächste: 9
+Fortschritt: 9/9 Aufgaben · fertig
 
 | Anforderung | Aufgaben |
 |---|---|
@@ -21,6 +21,6 @@ Fortschritt: 8/9 Aufgaben · nächste: 9
 - [x] **6** – Abfahrts-Seite mit Abspielen · erfüllt B4–B7 · nach 3 und 5 · Dateien: `run/run_screen.dart`, `run/run_painters.dart`, `run/run_source.dart` · Test: `ski_run_ui_test.dart` — grün; Piste, Platz und Abstand stehen direkt unter der Karte
 - [x] **7** – Einstiege: Liste, Karte des Skitags, Fahrten im Heft · erfüllt B3, B4, B7 · nach 6 · Dateien: `ski_summary_views.dart`, `booklet_widgets.dart`, `summary.dart` · Test: `ski_run_ui_test.dart` — grün, dazu `ski_run_source_test.dart` (echte Datenbank, 22 000 Punkte)
 - [x] **8** – „Alle Daten löschen“, Datenschutztext · erfüllt B1, B2 · nach 2 · Dateien: `app_state.dart`, `PRIVACY.md` · Test: `ski_basemap_test.dart` — grün, `ski_basemap_reset_test.dart` löscht über den echten Weg
-- [ ] **9** – Gegenprobe mit echter Karte, Bildschirmfotos, Emulator, unabhängige Prüfung, Version · B1–B7 · nach 8
+- [x] **9** – Gegenprobe mit echter Karte, Bildschirmfotos, Emulator, unabhängige Prüfung, Version · B1–B7 · nach 8 — bestanden nach vier Runden; die Funde betrafen Kartenladen, Tempo im Halt und vor allem, wann ein GPS-Aussetzer eine Lücke ist
 
 `∥` = parallel baubar.
