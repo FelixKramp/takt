@@ -78,18 +78,19 @@ void main() {
     await t.pumpAndSettle();
     await t.tap(find.text('Entfernen'));
     await t.pump();
-    await FakeBasemap.settle(t);
+    await FakeBasemap.until(t, () => _load.evaluate().isNotEmpty);
     expect(_load, findsOneWidget);
     expect(find.byType(BasemapLayer), findsNothing);
   });
 
   testWidgets('B1: ohne Netz klare Meldung, das Heft bleibt heil', (t) async {
     _size(t, const Size(390, 2000));
-    FakeBasemap().offline = true;
+    final m = FakeBasemap()..offline = true;
     await t.pumpWidget(_app(_view()));
     await FakeBasemap.settle(t);
     await t.tap(_load);
-    await FakeBasemap.settle(t);
+    await t.pump();
+    await m.finish(t, sampleResort());
     expect(find.byKey(const ValueKey('basemap-error')), findsOneWidget);
     expect(find.textContaining('Keine Verbindung'), findsOneWidget);
     expect(_load, findsOneWidget);

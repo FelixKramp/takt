@@ -185,9 +185,10 @@ void main() {
     });
 
     test('neun Sekunden sind noch kein Halt, elf schon', () {
-      for (final (sec, seen) in [(8, false), (11, true)]) {
-        final t = _track([const Leg(30, 12, 15), Leg(sec, 0, 0), const Leg(30, 12, 15)]);
-        expect(t.halt != null, seen, reason: '$sec s');
+      for (final (sec, seen) in [(8, false), (10, true)]) {
+        // Von Punkt zu Punkt eine Sekunde länger, weil die Fahrt dazwischenliegt.
+        final t = _track([const Leg(30, 8, 15), Leg(sec, 0, 0), const Leg(30, 8, 15)]);
+        expect(t.halt?.sec, seen ? sec + 1 : null);
       }
     });
 

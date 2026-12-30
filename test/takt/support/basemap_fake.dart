@@ -70,10 +70,15 @@ class FakeBasemap {
   }
 
   /// Wartet, bis das Laden von [r] zu Ende ist.
-  Future<void> finish(WidgetTester t, SkiResort r) async {
-    for (var i = 0; i < 3000 && store.statusOf(r)!.running; i++) {
+  Future<void> finish(WidgetTester t, SkiResort r) =>
+      until(t, () => !store.statusOf(r)!.running);
+
+  /// Wartet auf [done], auch wenn der Rechner gerade viel zu tun hat.
+  static Future<void> until(WidgetTester t, bool Function() done) async {
+    final clock = Stopwatch()..start();
+    while (!done() && clock.elapsed < const Duration(seconds: 20)) {
       await t.runAsync(() => Future<void>.delayed(Duration.zero));
-      await t.idle();
+      await t.pump();
     }
     await settle(t, rounds: 4);
   }
