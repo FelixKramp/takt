@@ -44,6 +44,15 @@ void main() {
     expect(t.distM[t.steepest!], inInclusiveRange(240, 720));
   });
 
+  test('B5: Blau bis 14 Grad, Schwarz ab 22 Grad', () {
+    expect([for (final d in [13.9, 14.0, 21.9, 22.0]) slopeGradeForDeg(d)], [
+      SkiSlopeGrade.blue,
+      SkiSlopeGrade.red,
+      SkiSlopeGrade.red,
+      SkiSlopeGrade.black,
+    ]);
+  });
+
   test('B5: Puls nur, wenn er höchstens fünf Sekunden alt ist', () {
     final pts = skiDayPoints([_legs]);
     final all = pulseFor(pts), run = pts[pts.length - 40].tsMs;
@@ -146,6 +155,42 @@ void main() {
           .speedMps, isNot(contains(0)));
     });
 
+    test('auch wenn das GPS im Stehen dauernd zittert, steht das Tempo auf null',
+        () {
+      final pts = skiDayPoints([
+        const [Leg(30, 12, 15), Leg(18, 0, 0), Leg(30, 12, 15)],
+      ]);
+      final i = [
+        for (var i = 1; i < pts.length; i++)
+          if (pts[i].tsMs - pts[i - 1].tsMs == 19000) i,
+      ].single;
+      final a = pts[i - 1];
+      for (var k = 4; k > 0; k--) {
+        pts.insert(
+            i,
+            RoutePoint(
+              seq: 0,
+              tsMs: a.tsMs + k * 4000,
+              lat: a.lat + (k.isOdd ? 5 : 0) / kMetersPerDegree,
+              lng: a.lng,
+              alt: a.alt,
+              accuracy: 5,
+              speed: .6,
+            ));
+      }
+      final day = analyzeSkiSession(points: pts)!;
+      final t = RunTrack.of(day, day.runs.single);
+      expect(t.speedMps[t.halt!.index], 0);
+      expect(t.speedMps[t.fastest!], 12);
+    });
+
+    test('neun Sekunden sind noch kein Halt, elf schon', () {
+      for (final (sec, seen) in [(8, false), (11, true)]) {
+        final t = _track([const Leg(30, 12, 15), Leg(sec, 0, 0), const Leg(30, 12, 15)]);
+        expect(t.halt != null, seen, reason: '$sec s');
+      }
+    });
+
     test('GPS-Zittern beim Stehen beendet den Halt nicht', () {
       final pts = skiDayPoints([
         const [Leg(30, 12, 15), Leg(18, 0, 0), Leg(30, 12, 15)],
@@ -229,6 +274,55 @@ void main() {
   test('B6: Stehen zählt als langsam, auch wenn das GPS nachhängt', () {
     final t = _track(const [Leg(40, 14, 15), Leg(18, 0, 0), Leg(22, 14, 15)]);
     expect(percentOf(t.msIn([20 / 3.6]))[0], closeTo(19 / 80 * 100, 3));
+  });
+
+  test('B7: eine GPS-Lücke neben langem Stehen bleibt eine Lücke', () {
+    // Im Stehen lässt das GPS-Zittern nur selten einen neuen Punkt durch.
+    // Daran misst sich nicht, was beim Fahren üblich ist.
+    for (final after in [false, true]) {
+      for (final (n, every) in [(3, 10), (5, 5), (5, 8), (5, 10), (8, 10)]) {
+        for (final hole in [15, 20, 30, 40]) {
+          final pts = <RoutePoint>[];
+          var t = kDayStart, x = 0.0;
+          void fix(double v, [double off = 0]) => pts.add(RoutePoint(
+                seq: pts.length,
+                tsMs: t,
+                lat: 47.3 - (x + off) / kMetersPerDegree,
+                lng: 13.4,
+                alt: 2000 - x * .25,
+                accuracy: 5,
+                speed: v,
+              ));
+          void go(int sec) {
+            for (var i = 0; i < sec; i++) {
+              t += 1000;
+              x += 12;
+              fix(12);
+            }
+          }
+
+          void stand() {
+            for (var i = 0; i < n; i++) {
+              t += every * 1000;
+              fix(0, i.isEven ? 5.5 : 0);
+            }
+          }
+
+          go(40);
+          if (!after) stand();
+          t += hole * 1000;
+          x += 12.0 * hole;
+          fix(12);
+          final k = pts.length - 1;
+          if (after) stand();
+          go(60);
+          final day = analyzeSkiSession(points: pts)!;
+          expect([for (final (i, q) in day.profile.indexed) if (q.gap) i], [k],
+              reason: '$n Punkte alle $every s, $hole s Lücke, '
+                  '${after ? 'davor' : 'danach'}');
+        }
+      }
+    }
   });
 
   test('B4: die Fahrt aus dem Heft findet ihre Abfahrt über die Uhrzeit', () {

@@ -5,6 +5,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/db.dart';
 import 'package:openstrap_edge/data/recent_slice.dart';
 import 'package:openstrap_edge/gps/route_models.dart';
+import 'package:openstrap_edge/takt/ski/booklet/basemap_store.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_models.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_store.dart';
 import 'package:openstrap_edge/takt/ski/booklet/off_main.dart';
@@ -322,6 +323,23 @@ void main() {
 
     await LocalDb.deleteDays({'2026-12-27'});
     expect(await _checkins('way/2'), isEmpty);
+  });
+
+  test('B1: ein entferntes Gebiet nimmt sein Kartenbild mit', () async {
+    final dir = Directory.systemTemp.createTempSync('takt_karte_heft');
+    BasemapStore.instance = BasemapStore(root: () async => dir);
+    addTearDown(() {
+      BasemapStore.instance = BasemapStore();
+      dir.deleteSync(recursive: true);
+    });
+    for (final f in ['way_1', 'way_2']) {
+      File('${dir.path}/$f/12_2200_1436.jpg')
+        ..createSync(recursive: true)
+        ..writeAsBytesSync([1, 2, 3]);
+    }
+    await BookletStore.install(_resort());
+    await BookletStore.remove('way/1');
+    expect([for (final f in dir.listSync()) path.basename(f.path)], ['way_2']);
   });
 
   test('A8: alles löschen leert auch das Sammelheft', () async {

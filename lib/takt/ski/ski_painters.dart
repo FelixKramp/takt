@@ -67,28 +67,40 @@ class SkiRoutePainter extends CustomPainter {
     if (n < 2 || s.width <= 0 || s.height <= 0) return;
 
     Offset at(int i) => absolute ? pts[i] : place(pts[i], s);
-    bool open(int a, int b) => gaps != null && gaps![a] != gaps![b];
+    bool open(int a, int b) =>
+        gaps != null && b < n && gaps![a] != gaps![b];
 
     final speedCeil = math.max(maxSpeedMps, 8.0);
     final stride = math.max(1, n ~/ (s.width * 1.5).round().clamp(60, 1200));
+    // Beide Seiten einer GPS-Lücke gehören dazu, sonst fiele mit ihr auch das
+    // gemessene Stück daneben weg.
+    final drawn = [
+      for (var i = 0; i < n; i++)
+        if (i % stride == 0 ||
+            i == n - 1 ||
+            open(i, i + 1) ||
+            (i > 0 && open(i - 1, i)))
+          i,
+    ];
+    final steps = [
+      for (var k = 1; k < drawn.length; k++) (drawn[k - 1], drawn[k]),
+    ];
 
     if (seam case final c?) {
       final pen = Paint()
         ..strokeCap = StrokeCap.round
         ..color = c;
-      for (var i = stride; i < n; i += stride) {
+      for (final (prev, i) in steps) {
         final down = profile[i].kind == SkiSegmentKind.downhill;
-        if (open(i - stride, i) || profile[i].kind == SkiSegmentKind.pause) {
+        if (open(prev, i) || profile[i].kind == SkiSegmentKind.pause) {
           continue;
         }
-        cv.drawLine(
-            at(i - stride), at(i), pen..strokeWidth = down ? 6.4 : 3.4);
+        cv.drawLine(at(prev), at(i), pen..strokeWidth = down ? 6.4 : 3.4);
       }
     }
 
     // Durchgang 1: Lifte, Pausen und (bei Fokus) unbeteiligte Abfahrten im Hintergrund
-    for (var i = stride; i < n; i += stride) {
-      final prev = i - stride;
+    for (final (prev, i) in steps) {
       final a = at(prev);
       final b = at(i);
       if (!a.isFinite || !b.isFinite || open(prev, i)) continue;
@@ -130,8 +142,7 @@ class SkiRoutePainter extends CustomPainter {
     // Durchgang 2: Aktive Abfahrten im Vordergrund nach Geschwindigkeit gefärbt
     Offset? focusStart;
     Offset? focusEnd;
-    for (var i = stride; i < n; i += stride) {
-      final prev = i - stride;
+    for (final (prev, i) in steps) {
       final pInfo = profile[i];
       if (pInfo.kind != SkiSegmentKind.downhill) continue;
       if (focusedRunIndex != null && pInfo.runIndex != focusedRunIndex) continue;

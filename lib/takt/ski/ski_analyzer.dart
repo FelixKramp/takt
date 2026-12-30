@@ -37,9 +37,14 @@ SkiAnalysis? analyzeSkiSession({
         maxSpeedMps: kSkiMaxPlausibleSpeedMps)) {
       gaps[i] = d > 15;
     } else {
-      gaps[i] = dt > 10000 && d > 60 && dt > 3 * _usualStepMs(points, i);
       segDists[i] = d;
       totalDist += d;
+    }
+  }
+  for (var i = 1; i < points.length; i++) {
+    final dt = points[i].tsMs - points[i - 1].tsMs;
+    if (dt > 10000 && segDists[i] > 60) {
+      gaps[i] = dt > 3 * _usualStepMs(points, segDists, i);
     }
   }
 
@@ -325,11 +330,13 @@ SkiAnalysis? analyzeSkiSession({
 }
 
 /// Üblicher Abstand der Punkte rund um den Schritt zu [i]. Kommt das GPS dort
-/// ohnehin nur alle paar Sekunden, ist das noch keine Lücke.
-int _usualStepMs(List<RoutePoint> pts, int i) {
+/// ohnehin nur alle paar Sekunden, ist das noch keine Lücke. Schritte im Stehen
+/// zählen nicht: Da kommt selten ein Punkt, weil man sich nicht bewegt.
+int _usualStepMs(List<RoutePoint> pts, List<double> stepM, int i) {
   final near = [
     for (var k = math.max(1, i - 5); k <= math.min(pts.length - 1, i + 5); k++)
-      if (k != i) pts[k].tsMs - pts[k - 1].tsMs,
+      if (k != i && stepM[k] > 1.5 * (pts[k].tsMs - pts[k - 1].tsMs) / 1000)
+        pts[k].tsMs - pts[k - 1].tsMs,
   ]..sort();
   return near.isEmpty ? 0 : near[near.length ~/ 2];
 }

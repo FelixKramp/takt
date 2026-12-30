@@ -52,6 +52,8 @@ class RunTrack {
     for (var i = 1; i < n; i++) {
       if (_stood(i, distM, dtMs, gap)) speed[i - 1] = 0;
     }
+    final halt = _longestHalt(pts, dtMs, gap);
+    if (halt != null) speed[halt.index] = 0;
     int? fastest;
     for (var i = 0; i < n; i++) {
       final v = speed[i] ?? 0;
@@ -94,7 +96,7 @@ class RunTrack {
       dtMs,
       fastest: fastest,
       steepest: steepest,
-      halt: _longestHalt(pts, dtMs, gap),
+      halt: halt,
     );
   }
 
