@@ -330,14 +330,22 @@ SkiAnalysis? analyzeSkiSession({
 }
 
 /// Üblicher Abstand der Punkte rund um den Schritt zu [i]. Kommt das GPS dort
-/// ohnehin nur alle paar Sekunden, ist das noch keine Lücke. Schritte im Stehen
-/// zählen nicht: Da kommt selten ein Punkt, weil man sich nicht bewegt.
+/// ohnehin nur alle paar Sekunden, ist das noch keine Lücke. Es zählen die
+/// nächsten Schritte in Bewegung: Im Stehen kommt selten ein Punkt, weil man
+/// sich nicht bewegt. Je 15 davor und danach, damit ein paar Aussetzer
+/// hintereinander nicht selbst als üblich gelten.
 int _usualStepMs(List<RoutePoint> pts, List<double> stepM, int i) {
-  final near = [
-    for (var k = math.max(1, i - 5); k <= math.min(pts.length - 1, i + 5); k++)
-      if (k != i && stepM[k] > 1.5 * (pts[k].tsMs - pts[k - 1].tsMs) / 1000)
-        pts[k].tsMs - pts[k - 1].tsMs,
-  ]..sort();
+  final near = <int>[];
+  for (final dir in [-1, 1]) {
+    var left = 15;
+    for (var k = i + dir; left > 0 && k > 0 && k < pts.length; k += dir) {
+      final dt = pts[k].tsMs - pts[k - 1].tsMs;
+      if (stepM[k] <= 1.5 * dt / 1000) continue;
+      near.add(dt);
+      left--;
+    }
+  }
+  near.sort();
   return near.isEmpty ? 0 : near[near.length ~/ 2];
 }
 

@@ -277,53 +277,129 @@ void main() {
     expect(percentOf(t.msIn([20 / 3.6]))[0], closeTo(19 / 80 * 100, 3));
   });
 
-  test('B7: eine GPS-Lücke neben langem Stehen bleibt eine Lücke', () {
-    // Im Stehen lässt das GPS-Zittern nur selten einen neuen Punkt durch.
-    // Daran misst sich nicht, was beim Fahren üblich ist.
-    for (final after in [false, true]) {
-      for (final (n, every) in [(3, 10), (5, 5), (5, 8), (5, 10), (8, 10)]) {
-        for (final hole in [15, 20, 30, 40]) {
-          final pts = <RoutePoint>[];
-          var t = kDayStart, x = 0.0;
-          void fix(double v, [double off = 0]) => pts.add(RoutePoint(
-                seq: pts.length,
-                tsMs: t,
-                lat: 47.3 - (x + off) / kMetersPerDegree,
-                lng: 13.4,
-                alt: 2000 - x * .25,
-                accuracy: 5,
-                speed: v,
-              ));
-          void go(int sec) {
-            for (var i = 0; i < sec; i++) {
-              t += 1000;
-              x += 12;
-              fix(12);
-            }
-          }
-
-          void stand() {
-            for (var i = 0; i < n; i++) {
-              t += every * 1000;
-              fix(0, i.isEven ? 5.5 : 0);
-            }
-          }
-
-          go(40);
-          if (!after) stand();
-          t += hole * 1000;
-          x += 12.0 * hole;
-          fix(12);
-          final k = pts.length - 1;
-          if (after) stand();
-          go(60);
-          final day = analyzeSkiSession(points: pts)!;
-          expect([for (final (i, q) in day.profile.indexed) if (q.gap) i], [k],
-              reason: '$n Punkte alle $every s, $hole s Lücke, '
-                  '${after ? 'davor' : 'danach'}');
-        }
+  group('B7: Lücken-Regel', () {
+    late List<RoutePoint> pts;
+    late int t;
+    late double x;
+    late Set<int> holes;
+    void fix(double v, [double off = 0]) => pts.add(RoutePoint(
+          seq: pts.length,
+          tsMs: t,
+          lat: 47.3 - (x + off) / kMetersPerDegree,
+          lng: 13.4,
+          alt: 2000 - x * .25,
+          accuracy: 5,
+          speed: v,
+        ));
+    void go(int n, {double v = 12, int every = 1}) {
+      for (var i = 0; i < n; i++) {
+        t += every * 1000;
+        x += v * every;
+        fix(v);
       }
     }
+
+    /// Beim Stehen lässt das GPS-Zittern nur selten einen Punkt durch.
+    void stand(int n, int every) {
+      for (var i = 0; i < n; i++) {
+        t += every * 1000;
+        fix(0, i.isEven ? 5.5 : 0);
+      }
+    }
+
+    void hole(int sec) {
+      t += sec * 1000;
+      x += 12.0 * sec;
+      holes.add(pts.length);
+      fix(12);
+    }
+
+    void start() {
+      pts = [];
+      t = kDayStart;
+      x = 0;
+      holes = {};
+      go(40);
+    }
+
+    void check(String reason) {
+      go(60);
+      final day = analyzeSkiSession(points: pts)!;
+      expect({for (final (i, q) in day.profile.indexed) if (q.gap) i}, holes,
+          reason: reason);
+      // Ohne Lücke gerechnet, wäre der gleichmäßige Hang plötzlich steil.
+      for (final r in day.runs) {
+        expect(r.maxSlopeDeg ?? 0, lessThan(16), reason: reason);
+      }
+    }
+
+    test('neben langem Stehen bleibt eine Lücke eine Lücke', () {
+      for (final (n, every) in [(3, 10), (5, 5), (5, 8), (5, 10), (8, 10)]) {
+        for (final sec in [15, 20, 30, 40]) {
+          start();
+          stand(n, every);
+          hole(sec);
+          check('$n Punkte alle $every s, dann $sec s Lücke');
+          start();
+          hole(sec);
+          stand(n, every);
+          check('$sec s Lücke, dann $n Punkte alle $every s');
+        }
+      }
+    });
+
+    test('zwei Lücken kurz nacheinander zwischen zwei Pausen', () {
+      for (final between in [0, 1, 2, 4]) {
+        for (final sec in [15, 25, 40]) {
+          start();
+          stand(6, 8);
+          hole(sec);
+          go(between);
+          hole(sec);
+          stand(6, 8);
+          check('zweimal $sec s, dazwischen ${between + 1} Punkte');
+          // Schieben auf der Ebene zählt wie Stehen: alle 5 m ein Punkt.
+          start();
+          go(8, v: 1.2, every: 5);
+          hole(sec);
+          go(between);
+          hole(sec);
+          go(8, v: 1.2, every: 5);
+          check('zweimal $sec s beim Schieben, dazwischen ${between + 1} Punkte');
+        }
+      }
+    });
+
+    test('auch viele Lücken hintereinander gelten nicht als üblich', () {
+      start();
+      for (var i = 0; i < 10; i++) {
+        hole(25);
+      }
+      check('zehnmal 25 s');
+    });
+
+    test('mit seltenem GPS bleibt die Linie auch rund um Pausen ganz', () {
+      for (final every in [12, 30]) {
+        pts = [];
+        t = kDayStart;
+        x = 0;
+        holes = {};
+        go(30, every: every);
+        stand(8, every);
+        go(3, every: every);
+        stand(8, every);
+        go(30, every: every);
+        final day = analyzeSkiSession(points: pts)!;
+        expect(day.profile.where((q) => q.gap), isEmpty, reason: '$every s');
+      }
+      // Auch langsame Schlepplifte bewegen sich.
+      pts = [];
+      t = kDayStart;
+      x = 0;
+      go(40, v: 2.4, every: 30);
+      final day = analyzeSkiSession(points: pts)!;
+      expect(day.profile.where((q) => q.gap), isEmpty);
+    });
   });
 
   test('B4: die Fahrt aus dem Heft findet ihre Abfahrt über die Uhrzeit', () {
