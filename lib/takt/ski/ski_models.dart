@@ -267,7 +267,12 @@ class SkiRun {
   final int endPointIndex;
   final int startTsMs;
   final int endTsMs;
+
+  /// Fahrzeit mit kurzen Stopps. Stopps ab einer Minute stehen in [pauseSec].
   final int durationSec;
+  final int pauseSec;
+
+  /// Länge am Hang, nicht auf der Karte.
   final double distanceM;
   final double verticalDropM;
   final double startAltM;
@@ -298,6 +303,7 @@ class SkiRun {
     required this.startTsMs,
     required this.endTsMs,
     required this.durationSec,
+    this.pauseSec = 0,
     required this.distanceM,
     required this.verticalDropM,
     required this.startAltM,
@@ -345,7 +351,9 @@ class SkiProfilePoint {
 
   /// Ort und Weg seit dem Punkt davor (0 bei unglaubwürdigen Sprüngen).
   final double? lat, lng;
-  final double stepM;
+
+  /// [stepM] auf der Karte, [lengthM] am Hang.
+  final double stepM, lengthM;
 
   /// Vor diesem Punkt fehlt das GPS. Wer steht, bekommt keine neuen Punkte: Eine
   /// Lücke ist es erst, wenn er inzwischen woanders ist.
@@ -363,9 +371,10 @@ class SkiProfilePoint {
     this.lat,
     this.lng,
     this.stepM = 0,
+    double? lengthM,
     this.gap = false,
     this.hr,
-  });
+  }) : lengthM = lengthM ?? stepM;
 }
 
 /// Zusammenfassung aller Bewegungssensor-Metriken über den gesamten Skitag.

@@ -35,8 +35,10 @@ class RunTrack {
       dtMs[i] = math.max(0, s[i].tsMs - s[i - 1].tsMs);
       gap[i] = s[i].gap;
       part[i] = part[i - 1] + (gap[i] ? 1 : 0);
-      distM[i] = distM[i - 1] + s[i].stepM;
-      playS[i] = playS[i - 1] + (gap[i] ? .02 : math.max(1, dtMs[i]) / 1000);
+      distM[i] = distM[i - 1] + s[i].lengthM;
+      // Lange Stopps spult das Abspielen vor.
+      final ms = _stood(i, distM, dtMs, gap) ? math.min(dtMs[i], 20000) : dtMs[i];
+      playS[i] = playS[i - 1] + (gap[i] ? .02 : math.max(1, ms) / 1000);
     }
 
     // Was der Analyzer als Ausreißer aussortiert hat, taucht nirgends auf.
@@ -278,8 +280,8 @@ bool _climbs(SkiAnalysis day, int tsMs, SkiRun run) {
   return false;
 }
 
-/// Steckt die Fahrt [ride] auf [piste] in dieser Abfahrt? Ein Halt ab einer
-/// Minute teilt eine Abfahrt in zwei. Dann gehört die Fahrt auch zu dem Teil,
+/// Steckt die Fahrt [ride] auf [piste] in dieser Abfahrt? Eine Rast ab einer
+/// Viertelstunde teilt eine Abfahrt in zwei. Dann gehört die Fahrt auch zu dem Teil,
 /// der überwiegend auf ihrer Piste liegt.
 bool rideOnRun(
     SkiAnalysis day, SkiRun run, BookletCheckin ride, ResortPiste piste) {

@@ -129,8 +129,8 @@ void main() {
     expect(res.totalVerticalDropM, greaterThan(650));
     expect(res.totalVerticalDropM, lessThan(780));
 
-    // Höchstgeschwindigkeit in Abfahrt 2: ~27 m/s (97 km/h)
-    expect(res.maxSpeedMps, closeTo(27.0, 0.5));
+    // Höchstgeschwindigkeit in Abfahrt 2: 27 m/s waagerecht, am Hang 28
+    expect(res.maxSpeedMps, closeTo(28.0, 0.3));
     expect(res.fastestRun?.index, 2);
 
     // Durchschnittsgeschwindigkeit nur aus Abfahrten (nicht durch Lift/Pause gedrückt)
@@ -160,11 +160,11 @@ void main() {
   test('A3: Einzelner GPS-Tempo-Ausreißer verfälscht Top-Speed nicht', () {
     final pts = _syntheticSkiDay(includeSpike: true);
     final res = analyzeSkiSession(points: pts)!;
-    // Spike war 44 m/s, zweitschnellster echter Wert war 27 m/s
-    expect(res.maxSpeedMps, closeTo(27.0, 0.5));
+    // Spike war 44 m/s, der schnellste echte Wert 27 m/s, am Hang 28
+    expect(res.maxSpeedMps, closeTo(28.0, 0.3));
   });
 
-  test('A2: Zu kurze Abfahrt (< 25 hm) zählt nicht als Abfahrt', () {
+  test('A2: Zu kurze Abfahrt (< 15 hm) zählt nicht als Abfahrt', () {
     final base = DateTime(2026, 12, 26, 9, 0).millisecondsSinceEpoch;
     final pts = [
       for (var i = 0; i < 20; i++)

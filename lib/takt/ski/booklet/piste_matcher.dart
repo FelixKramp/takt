@@ -424,7 +424,7 @@ double _pisteShare(ResortPiste p, List<MeterLine> lines,
   }
 
   // Tempo nur von Punkten, die auf dieser Piste liegen.
-  final speeds = <double>[];
+  final peak = HeldPeak();
   var prevPoint = -1;
   for (var i = first; i <= last; i++) {
     final s = samples[i];
@@ -432,12 +432,14 @@ double _pisteShare(ResortPiste p, List<MeterLine> lines,
     prevPoint = s.point;
     final x = track.xs[s.point], y = track.ys[s.point];
     final v = track.profile[s.point].speedMps;
-    if (v == null || v <= 0) continue;
-    if (lines.any((l) => l.locate(x, y, kPisteCorridorM) != null)) {
-      speeds.add(v);
+    if (v != null &&
+        lines.any((l) => l.locate(x, y, kPisteCorridorM) != null)) {
+      peak.add(track.pts[s.point].tsMs, v);
+    } else {
+      peak.cut();
     }
   }
-  return (first: first, maxSpeed: robustPeakSpeed(speeds), back: back);
+  return (first: first, maxSpeed: peak.best, back: back);
 }
 
 /// Wann es wirklich losging: nach dem letzten Stehen vor der Startlinie

@@ -127,7 +127,7 @@ void main() {
       (t) => ride(_up, startMs: t, speed: 5, altTop: 1500, altEnd: 1900),
       (t) => ride([(900, 1520), (900, -20)],
           startMs: t, altTop: 1900, altEnd: 1500),
-    ], DateTime(2026, 12, 26, 10).millisecondsSinceEpoch, gapSec: 180);
+    ], DateTime(2026, 12, 26, 10).millisecondsSinceEpoch, gapSec: 16 * 60);
     await _save('neu', pts);
     await BookletStore.install(_resort());
     final day = analyzeSkiSession(points: pts)!;

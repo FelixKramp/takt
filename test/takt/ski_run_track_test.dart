@@ -13,6 +13,9 @@ import 'support/run_fixture.dart';
 /// Flach, steil, mittel.
 const _legs = [Leg(30, 8, 8), Leg(30, 16, 26), Leg(30, 12, 17)];
 
+/// Tempo am Hang (Feature 25): Die Strecke auf der Karte ist kürzer.
+double _onSlope(double v, double deg) => v / math.cos(deg * math.pi / 180);
+
 RunTrack _track(List<Leg> legs, {bool pulse = true}) {
   final day = skiDay([legs], pulse: pulse);
   expect(day.runs, hasLength(1));
@@ -35,11 +38,12 @@ void main() {
 
   test('B5: Tempo und Gefälle stimmen an jeder Stelle', () {
     final t = _track(_legs);
-    for (final (sec, v, deg) in [(15, 8, 8), (45, 16, 26), (75, 12, 17)]) {
+    for (final (sec, v, deg)
+        in [(15, 8.0, 8.0), (45, 16.0, 26.0), (75, 12.0, 17.0)]) {
       final i = t.nearest(sec.toDouble());
-      expect(t.speedMps[i], v);
+      expect(t.speedMps[i], closeTo(_onSlope(v, deg), .1));
       expect(t.slopeDeg[i], closeTo(deg, 1.5), reason: 'nach $sec s');
-      expect(slopeGradeForDeg(t.slopeDeg[i]!), slopeGradeForDeg(deg * 1.0));
+      expect(slopeGradeForDeg(t.slopeDeg[i]!), slopeGradeForDeg(deg));
     }
     expect(t.distM[t.steepest!], inInclusiveRange(240, 720));
   });
@@ -148,8 +152,8 @@ void main() {
       for (var s = from; s < to - .1; s += .5) {
         expect(t.speedMps[t.nearest(s)], 0, reason: '$s s');
       }
-      expect(t.speedMps[t.nearest(to)], 12);
-      expect(t.speedMps[i - 1], 12);
+      expect(t.speedMps[t.nearest(to)], closeTo(_onSlope(12, 15), .1));
+      expect(t.speedMps[i - 1], closeTo(_onSlope(12, 15), .1));
       // Langsames Fahren mit seltenem GPS ist kein Stehen.
       expect(_track(const [Leg(30, 12, 15), Leg(40, 2, 15), Leg(30, 12, 15)])
           .speedMps, isNot(contains(0)));
@@ -181,7 +185,7 @@ void main() {
       final day = analyzeSkiSession(points: pts)!;
       final t = RunTrack.of(day, day.runs.single);
       expect(t.speedMps[t.halt!.index], 0);
-      expect(t.speedMps[t.fastest!], 12);
+      expect(t.speedMps[t.fastest!], closeTo(_onSlope(12, 15), .1));
     });
 
     test('neun Sekunden sind noch kein Halt, elf schon', () {
@@ -233,7 +237,7 @@ void main() {
     );
     final day = analyzeSkiSession(points: pts)!;
     final t = RunTrack.of(day, day.runs.single), i = k - t.run.startPointIndex;
-    expect(t.run.maxSpeedMps, 16);
+    expect(t.run.maxSpeedMps, closeTo(_onSlope(16, 26), .1));
     expect(t.fastest, isNot(i));
     expect(t.speedMps[i], isNull);
   });
@@ -255,9 +259,9 @@ void main() {
         ),
     ])!;
     final t = RunTrack.of(day, day.runs.single);
-    expect(t.run.maxSpeedMps, closeTo(14, .1));
+    expect(t.run.maxSpeedMps, closeTo(_onSlope(14, 15), .1));
     expect(t.fastest, isNotNull);
-    expect(t.speedMps[t.fastest!], 13.8);
+    expect(t.speedMps[t.fastest!], closeTo(_onSlope(13.8, 15), .05));
   });
 
   test('B6: Zeit je Tempobereich ergibt genau 100 Prozent', () {

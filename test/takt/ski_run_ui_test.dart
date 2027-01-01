@@ -293,7 +293,7 @@ void main() {
       await t.tapAt(box.center);
       await t.pump();
       expect(_at(t), closeTo(track.playS[mid], 2));
-      expect(_readout(t), contains('${(16 * 3.6).round()}|km/h'));
+      expect(_readout(t), contains('${(track.run.maxSpeedMps! * 3.6).round()}|km/h'));
       await t.dragFrom(box.center, Offset(box.width / 2, 0));
       await t.pump();
       expect(_at(t), closeTo(track.playEnd, 1));
@@ -398,7 +398,7 @@ void main() {
       await t.pumpWidget(_app(TaktRunScreen(day: day, run: run)));
       await t.pumpAndSettle();
       for (final (key, i, value) in [
-        ('fastest', track.fastest!, '58 km/h'),
+        ('fastest', track.fastest!, '64 km/h'),
         ('steepest', track.steepest!, '${run.maxSlopeDeg!.round()}°'),
         ('halt', track.halt!.index, '${track.halt!.sec} s'),
       ]) {

@@ -77,6 +77,14 @@ class RouteTracker {
   /// by TaktSkiController so live ski analytics share the single GPS stream).
   final void Function(RoutePoint point)? onPoint;
 
+  /// TAKT (Feature 25): Ski speichert das rohe GPS-Tempo. Das geglättete hinkt
+  /// Sekunden hinterher und kappt jede Spitze.
+  final bool rawSpeed;
+
+  /// TAKT (Feature 25): Nummer des ersten Punkts. Eine nach einem Abbruch
+  /// fortgesetzte Aufnahme hängt an, statt die Punkte von vorher zu ersetzen.
+  final int firstSeq;
+
   /// No accepted fix for this long while running → [stalled] flips true. This
   /// is DISTINCT from [error] (an explicit stream error): geolocator can just
   /// stop delivering fixes silently (OS killed the location service, screen
@@ -96,9 +104,11 @@ class RouteTracker {
     this.rejectStreakLimit = 3,
     this.zoneNow,
     this.onPoint,
+    this.rawSpeed = false,
+    this.firstSeq = 0,
     this.stallAfter = const Duration(seconds: 15),
     this.pathEmitEvery = const Duration(seconds: 1),
-  });
+  }) : _seq = firstSeq;
 
   /// Minimum spacing between [path] emissions (the ~1/s throttle — see the fix
   /// handler). Injectable so tests that feed many fixes inside one wall-clock
@@ -132,7 +142,7 @@ class RouteTracker {
   Timer? _watchdog;
   final List<RoutePoint> _buffer = [];
   final List<RouteVertex> _vertices = [];
-  int _seq = 0;
+  int _seq;
   RoutePoint? _last;
   int _rejectStreak = 0;
   int _movingMs = 0;
@@ -153,7 +163,7 @@ class RouteTracker {
   int _lastPathEmitMs = 0;
 
   bool get isRunning => _sub != null && !_stopped;
-  int get pointCount => _seq;
+  int get pointCount => _seq - firstSeq;
 
   /// Moving time in seconds so far — the sum of inter-fix intervals, excluding
   /// gaps > 60 s (paused / no signal). Drives the LIVE pace so pre-first-fix
@@ -249,7 +259,7 @@ class RouteTracker {
       lng: s.lng,
       alt: s.alt,
       accuracy: s.accuracy,
-      speed: currentSpeedMps.value,
+      speed: this.rawSpeed ? s.speed : currentSpeedMps.value,
     );
     _last = p;
     _buffer.add(p);

@@ -57,13 +57,38 @@ SkiAnalysis? analyzeSkiSession({
   final alts =
       raw == null ? null : _smoothAltitudes(raw, window, gaps: gaps);
 
-  // 3) Geschwindigkeit pro Punkt (Doppler bevorzugt, sonst 2-Punkt-Fallback).
-  final speeds = _resolveSpeeds(points);
+  // 3) Geschwindigkeit pro Punkt (Doppler bevorzugt, sonst 2-Punkt-Fallback),
+  // erst waagerecht, dann mit der Höhe (Feature 25, A2).
+  final flat = _resolveSpeeds(points);
+  final tilt = _tilts(points, alts, segDists, gaps);
+  final speeds = [
+    for (var i = 0; i < flat.length; i++)
+      flat[i] == null ? null : flat[i]! * tilt[i],
+  ];
+  final lens = [
+    for (var i = 0; i < segDists.length; i++) segDists[i] * tilt[i],
+  ];
+  totalDist = lens.fold(0, (a, b) => a + b);
 
   // 4) Segmentierung: Abfahrt / Lift / Pause.
-  final pointKinds = _classifyPoints(points, flow, speeds, segDists);
-  final rawSegments = _buildRawSegments(points, flow, segDists, pointKinds);
-  final mergedSegments = _mergeSegments(points, flow, segDists, rawSegments);
+  final pointKinds = _classifyPoints(points, flow, flat, segDists);
+  final cable = flow == null
+      ? List.filled(points.length, false)
+      : _flatCables(points, flow, flat);
+  for (var i = 0; i < points.length; i++) {
+    if (cable[i]) pointKinds[i] = SkiSegmentKind.lift;
+  }
+  final mergedSegments = _ridesBetweenLifts(
+      points,
+      flow,
+      segDists,
+      flat,
+      _mergeSegments(
+          points,
+          flow,
+          segDists,
+          _blindLifts(points, flow, segDists,
+              _buildRawSegments(points, flow, segDists, pointKinds, cable))));
 
   // 5) Gültige Abfahrten & Lifte zählen und Run-Objekte bauen.
   final runs = <SkiRun>[];
@@ -77,114 +102,92 @@ SkiAnalysis? analyzeSkiSession({
   var liftDist = 0.0;
   var downhillSec = 0;
   var liftSec = 0;
-  var pauseSec = 0;
   var totalVertDrop = 0.0;
   var totalAscent = 0.0;
+  int seconds(_RawSeg s) =>
+      ((points[s.end].tsMs - points[s.start].tsMs) / 1000).round();
 
   for (final seg in mergedSegments) {
-    final durSec = _activeDurationSec(points, seg.start, seg.end);
-    final drop = seg.elevDelta < 0 ? -seg.elevDelta : 0.0;
-    final climb = seg.elevDelta > 0 ? seg.elevDelta : 0.0;
-
-    final validRun = seg.kind == SkiSegmentKind.downhill &&
-        alts != null &&
-        drop >= 25.0 &&
-        (seg.dist >= 100.0 || durSec >= 15);
-    final validLift = seg.kind == SkiSegmentKind.lift &&
-        alts != null &&
-        climb >= 25.0;
-
-    if (validRun) {
-      final runIdx = runs.length + 1;
+    for (var i = seg.start; i <= seg.end; i++) {
+      finalPointKinds[i] = seg.kind;
+    }
+    var dist = 0.0;
+    for (var i = seg.start + 1; i <= seg.end; i++) {
+      dist += lens[i];
+    }
+    int? runIdx;
+    var delta = seg.elevDelta;
+    if (seg.kind == SkiSegmentKind.downhill && alts != null) {
+      runIdx = runs.length + 1;
       final run = _buildRun(
         index: runIdx,
         start: seg.start,
         end: seg.end,
+        pauseMs: seg.pauseMs,
         points: points,
         alts: alts,
         speeds: speeds,
         segDists: segDists,
+        lengthM: dist,
         gaps: gaps,
         hr: hr,
         telemetry: telemetry,
       );
       runs.add(run);
-      downhillDist += run.distanceM;
+      downhillDist += dist;
       downhillSec += run.durationSec;
       totalVertDrop += run.verticalDropM;
-      finalSegments.add(SkiSegment(
-        kind: SkiSegmentKind.downhill,
-        startPointIndex: seg.start,
-        endPointIndex: seg.end,
-        startTsMs: points[seg.start].tsMs,
-        endTsMs: points[seg.end].tsMs,
-        distanceM: run.distanceM,
-        elevationDeltaM: -run.verticalDropM,
-        runIndex: runIdx,
-      ));
+      delta = -run.verticalDropM;
       for (var i = seg.start; i <= seg.end; i++) {
         pointRunIndex[i] = runIdx;
-        finalPointKinds[i] = SkiSegmentKind.downhill;
       }
-    } else if (validLift) {
+    } else if (seg.kind == SkiSegmentKind.lift) {
       liftCount++;
-      liftDist += seg.dist;
-      liftSec += durSec;
-      totalAscent += climb;
-      finalSegments.add(SkiSegment(
-        kind: SkiSegmentKind.lift,
-        startPointIndex: seg.start,
-        endPointIndex: seg.end,
-        startTsMs: points[seg.start].tsMs,
-        endTsMs: points[seg.end].tsMs,
-        distanceM: seg.dist,
-        elevationDeltaM: climb,
-      ));
-      for (var i = seg.start; i <= seg.end; i++) {
-        finalPointKinds[i] = SkiSegmentKind.lift;
-      }
-    } else {
-      pauseSec += durSec;
-      finalSegments.add(SkiSegment(
-        kind: SkiSegmentKind.pause,
-        startPointIndex: seg.start,
-        endPointIndex: seg.end,
-        startTsMs: points[seg.start].tsMs,
-        endTsMs: points[seg.end].tsMs,
-        distanceM: seg.dist,
-        elevationDeltaM: seg.elevDelta,
-      ));
-      for (var i = seg.start; i <= seg.end; i++) {
-        finalPointKinds[i] = SkiSegmentKind.pause;
-      }
+      liftDist += dist;
+      liftSec += seconds(seg);
+      totalAscent += math.max(0, seg.elevDelta);
+    }
+    finalSegments.add(SkiSegment(
+      kind: seg.kind,
+      startPointIndex: seg.start,
+      endPointIndex: seg.end,
+      startTsMs: points[seg.start].tsMs,
+      endTsMs: points[seg.end].tsMs,
+      distanceM: dist,
+      elevationDeltaM: delta,
+      runIndex: runIdx,
+    ));
+  }
+  // Pause ist, was weder Fahrt noch Lift war. Fehlt das GPS, während man
+  // weiterkam, weiß niemand, was das war: Diese Zeit zählt nirgends.
+  var lostMs = 0;
+  for (var i = 1; i < points.length; i++) {
+    if (gaps[i] &&
+        finalPointKinds[i] == SkiSegmentKind.pause &&
+        points[i].tsMs - points[i - 1].tsMs > 60000) {
+      lostMs += points[i].tsMs - points[i - 1].tsMs;
     }
   }
+  final pauseSec = math.max(
+      0,
+      (points.last.tsMs - points.first.tsMs - lostMs) ~/ 1000 -
+          downhillSec -
+          liftSec);
 
   // 6) Gesamt-Geschwindigkeiten (nur aus Abfahrten; Fallback auf alle Punkte,
   // wenn noch keine Höhe für Run-Erkennung vorhanden war).
   double? maxSpeed;
   double? avgDownhillSpeed;
   if (runs.isNotEmpty) {
-    final runSpeeds = <double>[];
-    for (final r in runs) {
-      for (var i = r.startPointIndex; i <= r.endPointIndex; i++) {
-        final v = speeds[i];
-        if (v != null && v > 0) runSpeeds.add(v);
-      }
-    }
-    maxSpeed = robustPeakSpeed(runSpeeds);
+    // Die schnellste Abfahrt, nicht das Maximum über ihre Grenzen hinweg.
+    maxSpeed = runs.map((r) => r.maxSpeedMps ?? 0).reduce(math.max);
     if (downhillSec > 0 && downhillDist > 0) {
       avgDownhillSpeed = downhillDist / downhillSec;
-    }
-    if (avgDownhillSpeed != null &&
-        (maxSpeed == null || maxSpeed < avgDownhillSpeed)) {
-      maxSpeed = avgDownhillSpeed;
     }
   } else if (alts == null) {
     // Keine Höheninfos: wir können Lifte nicht trennen, aber das gemessene
     // Tempo über die Strecke ehrlich ausweisen.
-    final allSpeeds = [for (final v in speeds) if (v != null && v > 1.0) v];
-    maxSpeed = robustPeakSpeed(allSpeeds);
+    maxSpeed = _peak(points, speeds, 0, points.length - 1);
   }
 
   // 7) Gipfel / Tal & Gesamt-Gefälle
@@ -198,25 +201,39 @@ SkiAnalysis? analyzeSkiSession({
   if (runs.isNotEmpty) {
     final slopes = [for (final r in runs) if (r.maxSlopeDeg != null) r.maxSlopeDeg!];
     if (slopes.isNotEmpty) maxSlopeDeg = slopes.reduce(math.max);
-    if (downhillDist > 0 && totalVertDrop > 0) {
-      avgSlopeDeg =
-          math.atan2(totalVertDrop, downhillDist) * 180.0 / math.pi;
+    final flatDist = [
+      for (var i = 1; i < points.length; i++)
+        if (pointRunIndex[i] != null && pointRunIndex[i] == pointRunIndex[i - 1])
+          segDists[i],
+    ].fold(0.0, (a, b) => a + b);
+    if (flatDist > 0 && totalVertDrop > 0) {
+      avgSlopeDeg = math.atan2(totalVertDrop, flatDist) * 180.0 / math.pi;
     }
   }
 
   // 8) Profilreihe für die interaktive Grafik
   final pulse = _pulseAt(points, hr);
+  // Kein Punkt zeigt mehr als das Höchsttempo seiner Abfahrt. Knapp darüber ist
+  // es dieselbe Spitze, weit darüber ein GPS-Sprung.
+  double? shown(int i) {
+    final v = speeds[i], run = pointRunIndex[i];
+    final top = run == null ? maxSpeed : runs[run - 1].maxSpeedMps;
+    if (v == null || top == null || v <= top) return v;
+    return v <= top * 1.15 ? top : null;
+  }
+
   final profile = <SkiProfilePoint>[
     for (var i = 0; i < points.length; i++)
       SkiProfilePoint(
         tsMs: points[i].tsMs,
         altM: alts?[i],
-        speedMps: speeds[i],
+        speedMps: shown(i),
         kind: finalPointKinds[i],
         runIndex: pointRunIndex[i],
         lat: points[i].lat,
         lng: points[i].lng,
         stepM: segDists[i],
+        lengthM: lens[i],
         gap: gaps[i],
         hr: pulse[i],
       ),
@@ -441,18 +458,77 @@ List<double?> _resolveSpeeds(List<RoutePoint> pts) {
   return out;
 }
 
-/// Spike-robuste Höchstgeschwindigkeit: ein einzelner GPS-Ausreißer, der mehr
-/// als 15 % über dem zweitschnellsten Punkt liegt, wird nicht als Rekord
-/// verkauft.
-double? robustPeakSpeed(List<double> values) {
-  if (values.isEmpty) return null;
-  if (values.length == 1) return values.first;
-  final sorted = List<double>.of(values)..sort((a, b) => b.compareTo(a));
-  final top1 = sorted[0];
-  final top2 = sorted[1];
-  if (top2 <= 0) return top1;
-  return top1 > top2 * 1.15 ? top2 : top1;
+/// So lange muss ein Tempo gehalten werden, damit es als Höchsttempo zählt.
+const int kHoldPeakMs = 2000;
+
+/// Höchstes Tempo, das [kHoldPeakMs] lang nie unterschritten wurde (Feature 25,
+/// A1). Ein einzelner GPS-Sprung kommt so nie durch. Skitag, Abfahrt, Sammelheft
+/// und Live-Anzeige zählen alle hiermit.
+class HeldPeak {
+  final _last = <(int, double)>[];
+  double? best;
+
+  void add(int tsMs, double v) {
+    if (_last.isNotEmpty) {
+      if (tsMs <= _last.last.$1) return;
+      if (tsMs - _last.last.$1 > 15000) cut();
+    }
+    _last.add((tsMs, v));
+    while (_last.length > 2 && tsMs - _last[1].$1 >= kHoldPeakMs) {
+      _last.removeAt(0);
+    }
+    if (tsMs - _last.first.$1 < kHoldPeakMs) return;
+    final low = _last.map((e) => e.$2).reduce(math.min);
+    if (best == null || low > best!) best = low;
+  }
+
+  /// Ab hier beginnt etwas Neues, über die Grenze wird nichts gehalten.
+  void cut() => _last.clear();
 }
+
+double? _peak(List<RoutePoint> pts, List<double?> speeds, int start, int end) {
+  final p = HeldPeak();
+  for (var i = start; i <= end; i++) {
+    final v = speeds[i];
+    v == null ? p.cut() : p.add(pts[i].tsMs, v);
+  }
+  return p.best;
+}
+
+/// Um wie viel länger der Weg am Hang ist als auf der Karte, je Punkt (A2).
+/// Gefälle über rund acht Sekunden, nie über eine GPS-Lücke. Ohne Höhe oder bei
+/// einem Sprung (steiler als jede Piste) bleibt es bei 1.
+List<double> _tilts(List<RoutePoint> pts, List<double>? alts,
+    List<double> segDists, List<bool> gaps) {
+  final out = List.filled(pts.length, 1.0);
+  if (alts == null) return out;
+  bool open(int i, int from) =>
+      !gaps[i] && (pts[i].tsMs - pts[i - 1].tsMs) <= 15000;
+  for (var i = 0; i < pts.length; i++) {
+    var lo = i, hi = i;
+    while (lo > 0 &&
+        open(lo, i) &&
+        (lo == i || pts[i].tsMs - pts[lo - 1].tsMs <= 4000)) {
+      lo--;
+    }
+    while (hi + 1 < pts.length &&
+        open(hi + 1, i) &&
+        (hi == i || pts[hi + 1].tsMs - pts[i].tsMs <= 4000)) {
+      hi++;
+    }
+    var d = 0.0;
+    for (var k = lo + 1; k <= hi; k++) {
+      d += segDists[k];
+    }
+    if (d < 8) continue;
+    out[i] = skiTilt((alts[hi] - alts[lo]) / d);
+  }
+  return out;
+}
+
+/// Hangfaktor zu einem Gefälle (Höhe je waagerechtem Meter).
+double skiTilt(double grade) =>
+    grade.abs() > .8 ? 1 : math.sqrt(1 + grade * grade);
 
 // ── Segmentierung ──────────────────────────────────────────────────────────
 
@@ -478,16 +554,19 @@ List<SkiSegmentKind> _classifyPoints(
     while (lo > 0 && pts[i].tsMs - pts[lo - 1].tsMs <= 6000) {
       lo--;
     }
-    if (lo == i && i > 0 && pts[i].tsMs - pts[i - 1].tsMs <= 60000) {
-      lo = i - 1;
-    }
     var hi = i;
     while (hi + 1 < n && pts[hi + 1].tsMs - pts[i].tsMs <= 6000) {
       hi++;
     }
-    if (hi == i && i + 1 < n && pts[i + 1].tsMs - pts[i].tsMs <= 60000) {
-      hi = i + 1;
+    // Der Schritt vom oder zum Stehen sagt nichts über die Fahrt daneben.
+    bool useful(int k, bool alone) {
+      final ms = pts[k].tsMs - pts[k - 1].tsMs;
+      return ms <= 60000 && (alone || segDists[k] >= ms * .0008);
     }
+
+    final noLo = lo == i, noHi = hi == i;
+    if (noLo && i > 0 && useful(i, noHi)) lo = i - 1;
+    if (noHi && i + 1 < n && useful(i + 1, noLo)) hi = i + 1;
     final dtSec = (pts[hi].tsMs - pts[lo].tsMs) / 1000.0;
     if (dtSec <= 0.5) {
       kinds[i] = i > 0 ? kinds[i - 1] : SkiSegmentKind.pause;
@@ -519,14 +598,77 @@ List<SkiSegmentKind> _classifyPoints(
   return kinds;
 }
 
-class _RawSeg {
-  SkiSegmentKind kind;
-  int start;
-  int end;
-  double dist;
-  double elevDelta;
+/// Gerade Fahrt mit gleichbleibendem Tempo und kaum Höhenunterschied: eine
+/// Verbindungsgondel (Feature 25, A7). So fährt niemand auf Skiern.
+List<bool> _flatCables(
+    List<RoutePoint> pts, List<double> alts, List<double?> speeds) {
+  final out = List.filled(pts.length, false);
+  bool fast(int i) => (speeds[i] ?? 0) >= 5 && speeds[i]! <= 15;
+  bool near(int i) => pts[i].tsMs - pts[i - 1].tsMs <= 20000;
+  var i = 0;
+  while (i < pts.length) {
+    if (!fast(i)) {
+      i++;
+      continue;
+    }
+    var j = i;
+    while (j + 1 < pts.length && near(j + 1) && fast(j + 1)) {
+      j++;
+    }
+    if (_isCable(pts, alts, speeds, i, j)) {
+      // Anfahren und Abbremsen gehören dazu.
+      bool slows(int from, int to, int end) =>
+          (pts[from].tsMs - pts[to].tsMs).abs() <= 20000 &&
+          (pts[end].tsMs - pts[to].tsMs).abs() <= 45000 &&
+          (speeds[to] ?? 0) >= 1 &&
+          speeds[to]! <= speeds[from]! * 1.1;
+      var a = i, b = j;
+      while (a > 0 && slows(a, a - 1, i)) {
+        a--;
+      }
+      while (b + 1 < pts.length && slows(b, b + 1, j)) {
+        b++;
+      }
+      out.fillRange(a, b + 1, true);
+    }
+    i = j + 1;
+  }
+  return out;
+}
 
-  _RawSeg(this.kind, this.start, this.end, this.dist, this.elevDelta);
+bool _isCable(List<RoutePoint> pts, List<double> alts, List<double?> speeds,
+    int a, int b) {
+  if (pts[b].tsMs - pts[a].tsMs < 90000) return false;
+  final far = rmath.haversineMeters(
+      pts[a].lat, pts[a].lng, pts[b].lat, pts[b].lng);
+  if (far < 1000 || (alts[b] - alts[a]).abs() > far * .08) return false;
+  final v = [for (var i = a; i <= b; i++) speeds[i]!]..sort();
+  final mid = v[v.length ~/ 2];
+  final steady = v.where((x) => (x - mid).abs() <= mid * .12).length;
+  if (steady < v.length * .8) return false;
+  // Höchstens 60 m neben der geraden Linie vom Anfang zum Ende.
+  final k = math.cos(pts[a].lat * math.pi / 180);
+  final dx = (pts[b].lng - pts[a].lng) * k, dy = pts[b].lat - pts[a].lat;
+  final len = math.sqrt(dx * dx + dy * dy);
+  for (var i = a; i <= b; i++) {
+    final x = (pts[i].lng - pts[a].lng) * k, y = pts[i].lat - pts[a].lat;
+    if ((x * dy - y * dx).abs() / len * 111195 > 60) return false;
+  }
+  return true;
+}
+
+class _RawSeg {
+  _RawSeg(this.kind, this.start, this.end, this.dist, this.elevDelta,
+      {this.cable = false, this.pauseMs = 0});
+  final SkiSegmentKind kind;
+  final int start, end;
+  final double dist, elevDelta;
+
+  /// Ein Lift, auch ohne Höhengewinn.
+  final bool cable;
+
+  /// Lange Stopps innerhalb einer Abfahrt.
+  final int pauseMs;
 }
 
 List<_RawSeg> _buildRawSegments(
@@ -534,28 +676,155 @@ List<_RawSeg> _buildRawSegments(
   List<double>? alts,
   List<double> segDists,
   List<SkiSegmentKind> kinds,
+  List<bool> cable,
 ) {
   final out = <_RawSeg>[];
   var start = 0;
   for (var i = 1; i <= pts.length; i++) {
     final split = i == pts.length ||
         kinds[i] != kinds[start] ||
+        cable[i] != cable[start] ||
         (pts[i].tsMs - pts[i - 1].tsMs > 60000);
     if (!split) continue;
-    final end = i - 1;
-    var d = 0.0;
-    for (var k = start + 1; k <= end; k++) {
-      d += segDists[k];
-    }
-    final de = alts == null ? 0.0 : alts[end] - alts[start];
-    out.add(_RawSeg(kinds[start], start, end, d, de));
+    out.add(_combine(pts, alts, segDists, kinds[start], start, i - 1,
+        cable: cable[start]));
     start = i;
   }
   return out;
 }
 
+/// Ein Lift, in dem das GPS ganz oder teilweise fehlt (Feature 25, A7): Man ist
+/// danach weit weg, aber nicht weiter unten. Ging es bergab, war es eine Fahrt
+/// ohne Aufzeichnung.
+List<_RawSeg> _blindLifts(List<RoutePoint> pts, List<double>? alts,
+    List<double> segDists, List<_RawSeg> segs) {
+  if (alts == null) return segs;
+  final out = <_RawSeg>[];
+  for (final s in segs) {
+    if (out.isNotEmpty) {
+      final a = out.last.end, b = s.start;
+      final sec = (pts[b].tsMs - pts[a].tsMs) / 1000;
+      final far = segDists[b], up = alts[b] - alts[a];
+      if (sec > 60 &&
+          (up >= 25 && far >= 200 && far / sec >= 1 ||
+              up >= -20 && far >= 800 && far / sec >= 2)) {
+        out.add(_combine(pts, alts, segDists, SkiSegmentKind.lift, a, b,
+            cable: up < 25));
+      }
+    }
+    out.add(s);
+  }
+  return out;
+}
+
+bool _isLift(_RawSeg s) =>
+    s.kind == SkiSegmentKind.lift && (s.cable || s.elevDelta >= 25);
+
+/// Ab so langer Pause am Stück beginnt eine neue Abfahrt.
+const int _kNewRideMs = 15 * 60000;
+
+/// Ab so langem Stehen zählt es nicht mehr als Fahrzeit.
+const int _kLongStopMs = 60000;
+
+/// Eine Abfahrt ist alles vom ersten bis zum letzten Fahren zwischen zwei
+/// Liften, Stopps eingeschlossen (Feature 25, A7). So zählt auch Slopes.
+List<_RawSeg> _ridesBetweenLifts(List<RoutePoint> pts, List<double>? alts,
+    List<double> segDists, List<double?> speeds, List<_RawSeg> segs) {
+  if (alts == null) return segs;
+  final out = <_RawSeg>[];
+
+  void ride(List<_RawSeg> part) {
+    bool moves(_RawSeg s) =>
+        s.kind == SkiSegmentKind.downhill &&
+        (s.elevDelta <= -5 || s.dist >= 50);
+    final first = part.indexWhere(moves), last = part.lastIndexWhere(moves);
+    _RawSeg calm(_RawSeg s) => _RawSeg(
+        SkiSegmentKind.pause, s.start, s.end, s.dist, s.elevDelta);
+    if (first < 0) return out.addAll(part.map(calm));
+    final down = [
+      for (final s in part.sublist(first, last + 1)) if (moves(s)) s,
+    ];
+    // Zum Lift vorrücken nach langem Stehen gehört nicht mehr dazu.
+    bool shuffle(_RawSeg s, _RawSeg a, _RawSeg b) =>
+        s.elevDelta > -10 &&
+        pts[b.start].tsMs - pts[a.end].tsMs >= _kLongStopMs;
+    while (down.length > 1 && shuffle(down.last, down[down.length - 2], down.last)) {
+      down.removeLast();
+    }
+    while (down.length > 1 && shuffle(down.first, down.first, down[1])) {
+      down.removeAt(0);
+    }
+    var pauseMs = 0;
+    for (var i = 1; i < down.length; i++) {
+      final a = down[i - 1].end, b = down[i].start;
+      final ms = pts[b].tsMs - pts[a].tsMs;
+      var way = 0.0;
+      for (var k = a + 1; k <= b; k++) {
+        way += segDists[k];
+      }
+      if (ms >= _kLongStopMs && way < ms / 1000) pauseMs += ms;
+    }
+    final all = _combine(pts, alts, segDists, SkiSegmentKind.downhill,
+        down.first.start, down.last.end,
+        pauseMs: pauseMs);
+    final valid = all.elevDelta <= -15 &&
+        all.dist >= 100 &&
+        (_peak(pts, speeds, all.start, all.end) ?? double.infinity) >= 3;
+    out
+      ..addAll(part.where((s) => s.end < all.start).map(calm))
+      ..add(valid ? all : calm(all))
+      ..addAll(part.where((s) => s.start > all.end).map(calm));
+  }
+
+  // Ein Lift über eine Kuppe oder ein flaches Stück läuft mit seinem Tempo
+  // weiter. Wer aussteigt und fährt, hält das nicht.
+  bool rollsOn(_RawSeg a, _RawSeg b) {
+    if (a.cable || b.cable) return false;
+    if (pts[b.start].tsMs - pts[a.end].tsMs > 180000) return false;
+    if (alts[a.end] - alts[b.start] > 80) return false;
+    final v = [
+      for (var i = a.start; i <= a.end; i++)
+        if ((speeds[i] ?? 0) > 1) speeds[i]!,
+    ]..sort();
+    if (v.isEmpty) return false;
+    final usual = v[v.length ~/ 2];
+    for (var i = a.end; i <= b.start; i++) {
+      if (((speeds[i] ?? 0) - usual).abs() > usual * .25) return false;
+      if (i > a.end && pts[i].tsMs - pts[i - 1].tsMs > 20000) return false;
+    }
+    return true;
+  }
+
+  var part = <_RawSeg>[];
+  int? lastDown; // Ende des letzten Fahrens
+  for (var s in segs) {
+    if (_isLift(s)) {
+      if (out.isNotEmpty && _isLift(out.last) && rollsOn(out.last, s)) {
+        s = _combine(pts, alts, segDists, s.kind, out.removeLast().start, s.end);
+      } else {
+        ride(part);
+      }
+      part = [];
+      lastDown = null;
+      out.add(s);
+      continue;
+    }
+    if (s.kind == SkiSegmentKind.downhill) {
+      if (lastDown != null &&
+          pts[s.start].tsMs - pts[lastDown].tsMs >= _kNewRideMs) {
+        ride(part);
+        part = [];
+      }
+      lastDown = s.end;
+    }
+    part.add(s);
+  }
+  ride(part);
+  return out;
+}
+
 /// Überbrückt kurze Stopps/Ziehwege innerhalb einer Abfahrt (≤ 20 s, kein
-/// echter Anstieg > 15 m) und kurze Lift-Stopps (≤ 25 s).
+/// echter Anstieg > 15 m) und Lift-Stopps.
 List<_RawSeg> _mergeSegments(
   List<RoutePoint> pts,
   List<double>? alts,
@@ -584,9 +853,16 @@ List<_RawSeg> _mergeSegments(
         changed = true;
         break;
       }
+      // Steht der Lift, bleibt man am selben Ort hängen, egal wie lange.
+      final hangs = rmath.haversineMeters(pts[prev.end].lat, pts[prev.end].lng,
+              pts[next.start].lat, pts[next.start].lng) <=
+          20;
       if (prev.kind == SkiSegmentKind.lift &&
+          !prev.cable &&
+          !next.cable &&
           cur.kind == SkiSegmentKind.pause &&
-          gapSec <= 25.0 &&
+          // An der Mittelstation hält die Gondel gern eine halbe Minute.
+          (gapSec <= 45.0 || hangs && gapSec <= 900) &&
           cur.elevDelta >= -15.0) {
         segs[i - 1] = _combine(pts, alts, segDists, prev.kind, prev.start, next.end);
         segs.removeRange(i, i + 2);
@@ -601,9 +877,11 @@ List<_RawSeg> _mergeSegments(
   for (final s in segs) {
     if (collapsed.isNotEmpty &&
         collapsed.last.kind == s.kind &&
+        collapsed.last.cable == s.cable &&
         pts[s.start].tsMs - pts[collapsed.last.end].tsMs <= 60000) {
       collapsed[collapsed.length - 1] = _combine(
-          pts, alts, segDists, s.kind, collapsed.last.start, s.end);
+          pts, alts, segDists, s.kind, collapsed.last.start, s.end,
+          cable: s.cable);
     } else {
       collapsed.add(s);
     }
@@ -617,23 +895,16 @@ _RawSeg _combine(
   List<double> segDists,
   SkiSegmentKind kind,
   int start,
-  int end,
-) {
+  int end, {
+  bool cable = false,
+  int pauseMs = 0,
+}) {
   var d = 0.0;
   for (var k = start + 1; k <= end; k++) {
     d += segDists[k];
   }
   final de = alts == null ? 0.0 : alts[end] - alts[start];
-  return _RawSeg(kind, start, end, d, de);
-}
-
-int _activeDurationSec(List<RoutePoint> pts, int start, int end) {
-  var ms = 0;
-  for (var i = start + 1; i <= end; i++) {
-    final dt = pts[i].tsMs - pts[i - 1].tsMs;
-    if (dt > 0 && dt <= 60000) ms += dt;
-  }
-  return (ms / 1000.0).round();
+  return _RawSeg(kind, start, end, d, de, cable: cable, pauseMs: pauseMs);
 }
 
 /// Gefälle zwischen zwei Punkten, bergauf negativ.
@@ -691,10 +962,12 @@ SkiRun _buildRun({
   required int index,
   required int start,
   required int end,
+  required int pauseMs,
   required List<RoutePoint> points,
   required List<double> alts,
   required List<double?> speeds,
   required List<double> segDists,
+  required double lengthM,
   required List<bool> gaps,
   required List<HrSample> hr,
   required SkiTelemetryData? telemetry,
@@ -703,20 +976,18 @@ SkiRun _buildRun({
   for (var i = start + 1; i <= end; i++) {
     dist += segDists[i];
   }
-  final durSec = math.max(1, _activeDurationSec(points, start, end));
+  final durSec = math.max(
+      1,
+      ((points[end].tsMs - points[start].tsMs - pauseMs) / 1000).round());
   final startAlt = alts[start];
   final endAlt = alts[end];
   final vertDrop = math.max(0.0, startAlt - endAlt);
 
-  final runSpeeds = <double>[
-    for (var i = start; i <= end; i++)
-      if (speeds[i] != null && speeds[i]! > 0) speeds[i]!,
-  ];
-  final avgSpeed = dist > 0 ? dist / durSec : null;
-  final rawMaxSpeed = robustPeakSpeed(runSpeeds);
-  final maxSpeed = (rawMaxSpeed != null && avgSpeed != null)
-      ? math.max(rawMaxSpeed, avgSpeed)
-      : (rawMaxSpeed ?? avgSpeed);
+  final avgSpeed = lengthM > 0 ? lengthM / durSec : null;
+  final peak = _peak(points, speeds, start, end);
+  final maxSpeed = peak != null && avgSpeed != null
+      ? math.max(peak, avgSpeed)
+      : (peak ?? avgSpeed);
 
   // Gefälle: Gesamt & Maximum über ~40-m-Horizontal-Fenster
   final avgSlopeDeg =
@@ -791,7 +1062,8 @@ SkiRun _buildRun({
     startTsMs: t0,
     endTsMs: t1,
     durationSec: durSec,
-    distanceM: dist,
+    pauseSec: (pauseMs / 1000).round(),
+    distanceM: lengthM,
     verticalDropM: vertDrop,
     startAltM: startAlt,
     endAltM: endAlt,
