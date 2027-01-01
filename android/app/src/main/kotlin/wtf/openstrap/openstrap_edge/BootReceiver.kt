@@ -28,6 +28,9 @@ class BootReceiver : BroadcastReceiver() {
         if (action != Intent.ACTION_BOOT_COMPLETED &&
             action != "android.intent.action.QUICKBOOT_POWERON") return
 
+        // TAKT (Feature 25): Android vergisst bewachte Orte beim Neustart.
+        TaktSkiFence.armIfLost(context.applicationContext)
+
         if (!KeepAliveWorker.hasPairedDevice(context)) return
         markPendingHeadlessBoot(context)
         // BOOT_COMPLETED is exempt from the background FGS-start restriction;

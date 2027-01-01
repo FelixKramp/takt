@@ -104,6 +104,16 @@ class SkiTotals {
 }
 
 abstract final class SeasonStore {
+  /// Ski oder Snowboard, je nachdem, was zuletzt gefahren wurde.
+  static Future<String?> lastSport() async {
+    final rows = await (await LocalDb.instance).query('sessions',
+        columns: ['type'],
+        where: "type IN ('skiing', 'snowboarding') AND status = 'done'",
+        orderBy: 'start_ts DESC',
+        limit: 1);
+    return rows.firstOrNull?['type'] as String?;
+  }
+
   /// Alle fertigen Skitage, neuester zuerst. [onUpdate] bekommt die Liste
   /// sofort und danach jedes Mal, wenn ein fehlender Tag gerechnet ist.
   static Future<List<SkiDay>> load(

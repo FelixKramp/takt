@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="takt_route_recording">Takt zeichnet deinen Weg auf</string>
+    <string name="takt_ski_remind_channel">Erinnerung im Skigebiet</string>
+    <string name="takt_ski_remind_title">Skitag aufzeichnen?</string>
+    <string name="takt_ski_remind_text">Du bist im Skigebiet %1$s.</string>
+    <string name="takt_ski_remind_start">Aufnahme starten</string>
 </resources>

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="takt_route_recording">Recording your route</string>
+    <string name="takt_ski_remind_channel">Ski reminder</string>
+    <string name="takt_ski_remind_title">Record your ski day?</string>
+    <string name="takt_ski_remind_text">You are in the ski area %1$s.</string>
+    <string name="takt_ski_remind_start">Start recording</string>
 </resources>

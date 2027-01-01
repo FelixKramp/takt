@@ -11,6 +11,7 @@ import '../../../ui2/grammar.dart'
 import '../../../ui2/theme.dart';
 import '../../look.dart';
 import '../../pult_tokens.dart';
+import '../remind/remind_row.dart';
 import '../season/season_screen.dart' show SkiSeasonRow;
 import 'basemap_bar.dart';
 import 'basemap_layer.dart' show BasemapBuilder;
@@ -498,6 +499,9 @@ class _BookletViewState extends State<BookletView> {
       const SizedBox(height: S.x4),
       // Feature 25 (B3): alle Skitage, egal in welchem Gebiet.
       const SkiSeasonRow(),
+      const SizedBox(height: S.x4),
+      // Feature 25 (B1): gilt für alle geladenen Gebiete.
+      const SkiRemindRow(),
       const SizedBox(height: S.x4),
       Surface(
         pad: EdgeInsets.zero,

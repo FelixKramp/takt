@@ -40,10 +40,17 @@ class MainActivity : FlutterFragmentActivity() {
         activityAttached = true
         clearPendingHeadlessBoot()
         super.onCreate(savedInstanceState)
+        // TAKT (Feature 25): Erinnerung im Skigebiet angetippt.
+        TaktSkiFence.noteTap(applicationContext, intent)
         CompanionBridge.currentActivity = this
         // Re-arm CDM device-presence observation for an already-associated band
         // (idempotent; no-op below API 31 or when nothing is associated).
         CompanionBridge.ensureObserving(applicationContext)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        TaktSkiFence.noteTap(applicationContext, intent)
     }
 
     override fun onStart() {

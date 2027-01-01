@@ -1,5 +1,6 @@
 import 'takt/journal/morning_sheet_flow.dart' show kMorningSheetRouteName;
 import 'takt/look.dart';
+import 'takt/ski/remind/ski_remind.dart' show SkiRemind;
 import 'takt/today/takt_today_screen.dart';
 import 'takt/today/visibility.dart';
 import 'dart:async';
@@ -543,7 +544,20 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
         _go(ShellDomain.today);
         taktTodayReturned.value++;
       }
+      unawaited(_skiReminder());
     }
+  }
+
+  /// TAKT (Feature 25, B1): Die Erinnerung im Skigebiet wurde angetippt.
+  Future<void> _skiReminder() async {
+    final tap = await SkiRemind.takeTap();
+    final app = _app;
+    // Läuft schon etwas, führt die Leiste unten dorthin.
+    if (tap == null || app == null || app.activeWorkout != null) return;
+    final setup = await taktSkiSetup(app, start: tap == 'start');
+    if (!mounted) return;
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
+        builder: (_) => TaktLook(child: setup))));
   }
 
   /// Restore the last-selected tab so a relaunch lands where the user left off.
@@ -578,6 +592,7 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
       // never saw one.
       _markOnboarded();
       _consume();
+      unawaited(_skiReminder());
     });
   }
 

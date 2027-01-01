@@ -47,6 +47,7 @@ import '../data/db.dart';
 import '../data/local_repository.dart';
 // TAKT (Feature 21): Live-Ski-/Snowboard-Koordinator (GPS + Handy-Sensoren).
 import '../takt/ski/booklet/booklet_store.dart' show BookletStore;
+import '../takt/ski/remind/ski_remind.dart' show SkiRemind;
 import '../takt/ski/ski_controller.dart';
 import '../takt/ski/ski_models.dart' show isSkiSport, kSkiMaxPlausibleSpeedMps;
 import '../gps/route_math.dart' as rmath;
@@ -1567,6 +1568,8 @@ class WorkoutController {
     _skiController = ctrl;
     _skiBridge.attach(ctrl);
     ctrl.start();
+    // TAKT (Feature 25): Heute braucht es keine Erinnerung mehr.
+    unawaited(SkiRemind.recorded());
   }
 
   /// Cancel the tick timer. Nothing else is torn down — see the file header.

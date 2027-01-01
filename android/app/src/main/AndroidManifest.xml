@@ -11,6 +11,9 @@
          (while-in-use). Because of (b) the FINE permission is NOT capped at API 30. -->
     <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
     <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <!-- TAKT (Feature 25, B1): nur für die Erinnerung im Skigebiet, ab Werk aus. Takt
+         fragt erst beim Einschalten danach. Aufzeichnen braucht es nicht. -->
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
     <!-- FGS location type (API 34+): lets EdgeTrackingService keep sampling GPS while
          a run/ride/walk session is active and the app is backgrounded. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
@@ -227,6 +230,10 @@
         <!-- TAKT (Feature 15): Aktivitätswechsel des Handys von den Play-Diensten. -->
         <receiver
             android:name=".TaktMotionReceiver"
+            android:exported="false" />
+        <!-- TAKT (Feature 25): Ankunft an einer Talstation, von den Play-Diensten. -->
+        <receiver
+            android:name=".TaktSkiFenceReceiver"
             android:exported="false" />
         <receiver
             android:name=".BootReceiver"

@@ -92,6 +92,8 @@ object NativeChannels {
         TaktTilt.register(engine, app)
         // TAKT (Feature 21): Handy-Sensoren (IMU + Barometer) für Ski-/Snowboard-Tracking.
         TaktSkiSensors.register(engine, app)
+        // TAKT (Feature 25): Erinnerung im Skigebiet.
+        TaktSkiFence.register(engine, app)
         // TAKT (Feature 20): Live-Puls an den Startbildschirm „Pult" weitergeben.
         TaktPulse.register(engine)
         // TAKT: Echten Hardware-Zustand der Taschenlampe verfolgen (verhindert Desync).

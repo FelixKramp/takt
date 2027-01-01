@@ -83,6 +83,9 @@ class KeepAliveWorker(ctx: Context, params: WorkerParameters) : Worker(ctx, para
 
     override fun doWork(): Result {
         val ctx = applicationContext
+        // TAKT (Feature 25): War der Standort zwischendurch aus, hat Android die
+        // bewachten Orte vergessen.
+        TaktSkiFence.armIfLost(ctx)
         if (!hasPairedDevice(ctx)) {
             // Unpaired: nothing to keep alive this tick — succeed WITHOUT
             // cancelling the unique chain. hasPairedDevice is a best-effort

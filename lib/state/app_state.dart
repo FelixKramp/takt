@@ -57,6 +57,7 @@ import '../takt/reps/rep_controller.dart' show TaktRepController;
 import '../takt/reps/rep_template.dart' show RepMotionTemplate;
 // TAKT (Feature 21): Ski-/Snowboard-Live-Bridge.
 import '../takt/ski/booklet/basemap_store.dart' show BasemapStore;
+import '../takt/ski/remind/ski_remind.dart' show SkiRemind;
 import '../takt/ski/booklet/booklet_store.dart' show BookletStore;
 import '../takt/ski/ski_controller.dart' show LiveSkiBridge;
 import '../ble/ios_ble_restore.dart';
@@ -1550,6 +1551,8 @@ class AppState extends ChangeNotifier {
       } catch (e) {
         _log('[reset] ski map delete failed: $e');
       }
+      // TAKT (Feature 25): Android bewacht keine Talstationen mehr.
+      await SkiRemind.wipe();
       // The ring's and Mi Band's 16-byte pairing keys. iOS keeps keychain
       // items across an uninstall, and a ring still holding the old key needs
       // a factory reset before it pairs again. A delete of a key that was

@@ -36,6 +36,8 @@ import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
 // TAKT (Feature 21): Ski- & Snowboard-Auswertung und Live-Bridge.
 import '../../takt/ski/edit/ski_edits.dart' show loadSkiExtras;
 import '../../takt/ski/edit/ski_result.dart' show trimSkiResult;
+import '../../takt/ski/route_hints.dart' show RouteHint, readRouteHints;
+import '../../takt/ski/season/season_store.dart' show SeasonStore;
 import '../../takt/ski/ski_analyzer.dart' show analyzeSkiSession;
 import '../../takt/ski/ski_models.dart' show SkiTelemetryData, isSkiSport;
 import '../activity/catalogue.dart';
@@ -84,6 +86,21 @@ Future<Widget> taktStrengthSetupForPlan(
     weightKg: d.weightKg,
     host: activityHost(app, history: d.setHistory),
     initialPlan: plan,
+  );
+}
+
+/// TAKT (Feature 25, B1): Der Skistart aus der Erinnerung im Skigebiet, mit
+/// der zuletzt gefahrenen Sportart. [start]: gleich aufzeichnen, außer der
+/// Standort fehlt. Dann steht dort zuerst, was zu tun ist.
+Future<Widget> taktSkiSetup(AppState app, {required bool start}) async {
+  final d = await _loadWorkoutData(app);
+  final type = await SeasonStore.lastSport() ?? 'skiing';
+  final blocked = (await readRouteHints()).any((h) => h != RouteHint.battery);
+  return ActivitySetup(
+    allActivities.firstWhere((a) => a.typeKey == type),
+    weightKg: d.weightKg,
+    host: activityHost(app, history: d.setHistory),
+    autoStart: start && !blocked,
   );
 }
 

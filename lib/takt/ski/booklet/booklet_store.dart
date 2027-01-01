@@ -14,6 +14,7 @@ import '../../../data/db.dart';
 import '../../../gps/route_models.dart';
 import '../../../sync/reset_gate.dart';
 import '../edit/ski_edits.dart';
+import '../remind/ski_remind.dart';
 import '../ski_models.dart';
 import 'basemap_store.dart';
 import 'booklet_models.dart';
@@ -93,6 +94,13 @@ abstract final class BookletStore {
         ))
           (id: r['id'] as String, name: r['name'] as String),
       ];
+
+  /// Ändert sich mit jedem geladenen, aktualisierten oder entfernten Gebiet.
+  static Future<String> mapStamp() async => [
+        for (final r in await (await LocalDb.instance).query(_kResorts,
+            columns: ['id', 'updated_ts'], orderBy: 'id'))
+          '${r['id']}@${r['updated_ts']}',
+      ].join(',');
 
   /// Fertig, sobald alle bisher angestoßenen Abgleiche durch sind.
   static Future<void> get idle => _tail;
@@ -245,6 +253,8 @@ abstract final class BookletStore {
         );
         revision.value++;
         await _match([r], await _sessions(db), gate, prune: true);
+        // Feature 25 (B1): Die Erinnerung kennt ab jetzt auch dieses Gebiet.
+        await SkiRemind.sync();
       });
 
   static Future<void> remove(String resortId) => _serial(() async {
@@ -258,6 +268,7 @@ abstract final class BookletStore {
         revision.value++;
         // Feature 23: Das Kartenbild liegt in Dateien daneben.
         await BasemapStore.instance.remove(resortId);
+        await SkiRemind.sync();
       });
 
   /// Gleicht alle Skitage mit allen Gebieten (oder nur [resortId]) ab.

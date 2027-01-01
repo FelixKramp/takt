@@ -47,12 +47,17 @@ class ActivitySetup extends StatefulWidget {
   /// Direktstart aus Gesundheit → Training).
   final TaktWorkoutPlan? initialPlan;
 
+  /// TAKT (Feature 25): Aus der Erinnerung im Skigebiet geht es ohne weiteren
+  /// Tipp los.
+  final bool autoStart;
+
   const ActivitySetup(
     this.a, {
     super.key,
     this.weightKg,
     this.host = ActivityHost.none,
     this.initialPlan,
+    this.autoStart = false,
   });
 
   @override
@@ -75,6 +80,16 @@ class _ActivitySetupState extends State<ActivitySetup> {
 
   bool _starting = false;
   bool _refused = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.autoStart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _start();
+      });
+    }
+  }
 
   /// Open the session in the app FIRST, then the screen. The screen used to
   /// be pushed on its own, so a "live" workout ran its own clock while the

@@ -3,7 +3,8 @@
 // `GpsSample`s. Nothing here is uploaded: fixes flow only into the local
 // RouteTracker → workout_route table.
 //
-// Authorization stays WHILE-IN-USE — "always" is never requested. Background
+// Authorization stays WHILE-IN-USE — "always" is never requested here (TAKT:
+// only the opt-in ski reminder asks, lib/takt/ski/remind/). Background
 // delivery during a workout does not need it: on iOS the "location"
 // UIBackgroundMode + allowsBackgroundLocationUpdates is enough (blue indicator
 // shown), and on Android the existing EdgeTrackingService claims the `location`
