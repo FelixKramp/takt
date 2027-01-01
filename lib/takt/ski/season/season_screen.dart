@@ -363,11 +363,12 @@ class _DayRow extends StatelessWidget {
               ),
               const SizedBox(width: S.x3),
               if (drop != null) ...[
-                Flexible(
+                Expanded(
                   child: StripeDodge(
                     align: 1,
                     child: FittedBox(
                       fit: BoxFit.scaleDown,
+                      alignment: Alignment.centerRight,
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         crossAxisAlignment: CrossAxisAlignment.baseline,

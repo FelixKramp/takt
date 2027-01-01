@@ -310,11 +310,12 @@ class _SpanRow extends StatelessWidget {
         ),
         if (seg != null) ...[
           const SizedBox(width: S.x2),
-          Flexible(
+          Expanded(
             child: StripeDodge(
               align: 1,
               child: FittedBox(
                 fit: BoxFit.scaleDown,
+                alignment: Alignment.centerRight,
                 child: Text(t.vertical(seg.elevationDeltaM.abs()),
                     style: F.cap.copyWith(color: p.ink2)),
               ),
@@ -322,9 +323,10 @@ class _SpanRow extends StatelessWidget {
           ),
         ],
         if (gone)
-          Flexible(
+          Expanded(
             child: FittedBox(
               fit: BoxFit.scaleDown,
+              alignment: Alignment.centerRight,
               child: Text(t.undelete,
                   style: F.cap.copyWith(color: Pult.orangeFor(p.dark))),
             ),
