@@ -24,6 +24,7 @@ import '../../takt/plans/plan_setup_section.dart' show TaktPlanSetupSection;
 // TAKT (Feature 21): Ski-/Snowboard-Hinweis im Setup + Takt-Haut weiterreichen.
 import '../../takt/look.dart' show TaktLook;
 import '../../takt/ski/booklet/booklet_entry.dart' show TaktBookletSetupRow;
+import '../../takt/ski/route_hints.dart' show TaktRouteHints;
 import '../../takt/ski/ski_models.dart' show isSkiSport;
 import '../grammar.dart';
 import '../theme.dart';
@@ -187,6 +188,8 @@ class _ActivitySetupState extends State<ActivitySetup> {
                 Surface(
                   pad: const EdgeInsets.symmetric(horizontal: S.x4),
                   child: Column(children: [
+                    // TAKT (Feature 25): was die Aufnahme abbrechen ließe.
+                    if (isSkiSport(a.typeKey)) const TaktRouteHints(),
                     if (a.gps) ...[
                       // No tick. Nothing here has asked for location yet, and
                       // an unconditional green check claimed a fix that a
