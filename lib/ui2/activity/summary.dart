@@ -44,7 +44,7 @@ import '../paint_activity.dart';
 import '../profile/profile.dart';
 import '../screens/home_screen.dart' show unitsOf;
 import '../screens/log_workout.dart' show appOf, bumpInsights;
-import '../screens/workout_screen.dart' show taktRecentSports;
+import '../screens/workout_screen.dart' show taktRecentSports, taktWorkoutResult;
 import '../theme.dart';
 import 'catalogue.dart';
 import 'picker.dart';
@@ -395,6 +395,9 @@ class ActivityResult {
   /// recorded route above all. Every field defaults to `this`, so enrichment
   /// can never silently drop the sets or the score the user typed.
   ActivityResult copyWith({
+    // TAKT (Feature 25, B2): ein von Hand gekürzter Skitag.
+    DateTime? start,
+    Duration? duration,
     String? sessionId,
     double? rpe,
     int? avgHr,
@@ -421,8 +424,8 @@ class ActivityResult {
   }) =>
       ActivityResult(
         activity,
-        start: start,
-        duration: duration,
+        start: start ?? this.start,
+        duration: duration ?? this.duration,
         private: private,
         sessionId: sessionId ?? this.sessionId,
         rpe: rpe ?? this.rpe,
@@ -876,6 +879,14 @@ class _ActivitySummaryState extends State<ActivitySummary> {
   void initState() {
     super.initState();
     _loadZoneNormal();
+  }
+
+  /// TAKT (Feature 25, B2): nach einer Korrektur an der Zeitleiste.
+  Future<void> _reloadSki() async {
+    final app = appOf(context), id = r.sessionId;
+    if (app == null || id == null) return;
+    final fresh = await taktWorkoutResult(app, id);
+    if (mounted && fresh != null) setState(() => _rated = fresh);
   }
 
   Future<void> _loadZoneNormal() async {
@@ -1797,7 +1808,10 @@ class _ActivitySummaryState extends State<ActivitySummary> {
           return [
             // TAKT (Feature 23): mit Kennung, für die Seite einer Abfahrt.
             TaktSkiOverview(
-                ski: r.ski!, route: r.route, sessionId: r.sessionId),
+                ski: r.ski!,
+                route: r.route,
+                sessionId: r.sessionId,
+                onEdited: _reloadSki),
             // TAKT (Feature 22): Pisten und Lifte dieses Tages im Sammelheft.
             if (r.sessionId != null) TaktSkiDayCard(sessionId: r.sessionId!),
           ];

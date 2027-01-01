@@ -28,6 +28,7 @@ import '../stripe/stripe.dart';
 import 'booklet/basemap_layer.dart';
 import 'booklet/basemap_tiles.dart' show MercatorFrame;
 import 'booklet/booklet_models.dart' show GeoBox;
+import 'edit/day_notes.dart';
 import 'run/run_screen.dart' show openRun;
 import 'run/run_text.dart';
 import 'ski_live_view.dart'
@@ -100,11 +101,15 @@ class TaktSkiOverview extends StatefulWidget {
   /// Sammelheft findet.
   final String? sessionId;
 
+  /// Feature 25 (B2): Der Tag wurde korrigiert und gehört neu geladen.
+  final VoidCallback? onEdited;
+
   const TaktSkiOverview({
     super.key,
     required this.ski,
     required this.route,
     this.sessionId,
+    this.onEdited,
   });
 
   @override
@@ -144,8 +149,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
         Row(
           children: [
             Expanded(
-              child: _scoreTile(
-                p,
+              child: SkiScoreTile(
                 key: const ValueKey('takt-ski-top-speed'),
                 label: de ? 'Top-Speed' : 'Top speed',
                 value: ski.maxSpeedMps == null
@@ -157,8 +161,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
             ),
             const SizedBox(width: S.x3),
             Expanded(
-              child: _scoreTile(
-                p,
+              child: SkiScoreTile(
                 key: const ValueKey('takt-ski-avg-speed'),
                 label: de ? 'Ø Abfahrt' : 'Avg downhill',
                 value: ski.avgDownhillSpeedMps == null
@@ -174,8 +177,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
         Row(
           children: [
             Expanded(
-              child: _scoreTile(
-                p,
+              child: SkiScoreTile(
                 key: const ValueKey('takt-ski-distance'),
                 label: ski.downhillDistanceM >= 50
                     ? (de ? 'Pisten-$dUnit' : 'Downhill $dUnit')
@@ -198,8 +200,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
             ),
             const SizedBox(width: S.x3),
             Expanded(
-              child: _scoreTile(
-                p,
+              child: SkiScoreTile(
                 key: const ValueKey('takt-ski-slope'),
                 label: maxSlope != null
                     ? (de ? 'Max. Gefälle' : 'Max pitch')
@@ -229,6 +230,10 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
           const SizedBox(height: S.x4),
           _TimeBreakdownCard(ski: ski, orange: orange, blue: blue, de: de),
         ],
+
+        // Feature 25: Herkunft und Korrekturen.
+        if (widget.sessionId case final id?)
+          SkiDayNotes(sessionId: id, ski: ski, onEdited: widget.onEdited),
 
         // 3) Pistenkarte mit Abfahrt-Fokus
         if (widget.route.length >= 2) ...[
@@ -265,18 +270,27 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
       ],
     );
   }
+}
 
-  Widget _scoreTile(
-    P p, {
-    Key? key,
-    required String label,
-    required String value,
-    required String unit,
-    String? sub,
-    required Color accent,
-  }) =>
-      Surface(
-        key: key,
+/// Eine Kennzahl im Kasten: groß der Wert, klein Einheit und Zusatz.
+class SkiScoreTile extends StatelessWidget {
+  const SkiScoreTile({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.unit,
+    this.sub,
+    this.accent,
+  });
+
+  final String label, value, unit;
+  final String? sub;
+  final Color? accent;
+
+  @override
+  Widget build(BuildContext c) {
+    final p = P.of(c);
+    return Surface(
         pad: const EdgeInsets.symmetric(horizontal: S.x3, vertical: S.x3),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
@@ -297,7 +311,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
                         crossAxisAlignment: CrossAxisAlignment.baseline,
                         textBaseline: TextBaseline.alphabetic,
                         children: [
-                          Text(value, style: Pult.digits(28, accent)),
+                          Text(value, style: Pult.digits(28, accent ?? p.ink)),
                           if (unit.isNotEmpty) ...[
                             const SizedBox(width: S.x1),
                             Text(unit, style: F.cap.copyWith(color: p.ink3)),
@@ -314,7 +328,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
               StripeDodge(
                 line: true,
                 child: Text(
-                  sub,
+                  sub!,
                   style: F.over.copyWith(color: p.ink3),
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
@@ -324,6 +338,7 @@ class _TaktSkiOverviewState extends State<TaktSkiOverview> {
           ],
         ),
       );
+  }
 }
 
 /// Zeitaufteilung Abfahrt vs. Lift vs. Pause als Proportionsbalken.

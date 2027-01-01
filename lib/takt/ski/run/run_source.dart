@@ -4,11 +4,11 @@
 import 'package:flutter/widgets.dart';
 import 'package:provider/provider.dart';
 
-import '../../../data/db.dart';
 import '../../../state/app_state.dart';
 import '../booklet/booklet_models.dart';
 import '../booklet/booklet_store.dart';
 import '../booklet/off_main.dart';
+import '../edit/ski_edits.dart';
 import '../ski_analyzer.dart';
 import '../ski_models.dart';
 import 'run_track.dart';
@@ -50,13 +50,16 @@ class RunSource {
     final repo = c.read<AppState?>()?.repo;
     final route = await repo?.getWorkoutRoute(sessionId);
     if (route == null) return null;
-    final raw = await LocalDb.skiTelemetry(sessionId);
+    final raw = await skiExtrasRaw(sessionId);
     final points = route.points, hr = route.hr;
-    return offMain(() => analyzeSkiSession(
-          points: points,
-          hr: hr,
-          telemetry: SkiTelemetryData.decode(raw),
-        ));
+    return offMain(() {
+      final extras = decodeSkiExtras(raw);
+      return analyzeSkiSession(
+        points: keptPoints(points, extras),
+        hr: hr,
+        telemetry: extras,
+      );
+    });
   }
 
   Future<RunPlace?> place(

@@ -11,6 +11,7 @@ import '../../../ui2/grammar.dart'
 import '../../../ui2/theme.dart';
 import '../../look.dart';
 import '../../pult_tokens.dart';
+import '../season/season_screen.dart' show SkiSeasonRow;
 import 'basemap_bar.dart';
 import 'basemap_layer.dart' show BasemapBuilder;
 import 'basemap_store.dart';
@@ -172,6 +173,8 @@ class _TaktSkiBookletScreenState extends State<TaktSkiBookletScreen> {
               key: const ValueKey('booklet-add-first'),
               icon: LucideIcons.plus,
               onTap: _add),
+          const SizedBox(height: S.x6),
+          const SkiSeasonRow(),
         ],
       );
 }
@@ -492,6 +495,9 @@ class _BookletViewState extends State<BookletView> {
       P p, BookletText t, SkiResort r, ResortProgress g) {
     return [
       BookletProgressCard(g),
+      const SizedBox(height: S.x4),
+      // Feature 25 (B3): alle Skitage, egal in welchem Gebiet.
+      const SkiSeasonRow(),
       const SizedBox(height: S.x4),
       Surface(
         pad: EdgeInsets.zero,

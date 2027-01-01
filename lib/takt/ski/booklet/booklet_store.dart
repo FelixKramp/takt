@@ -13,6 +13,7 @@ import 'package:sqflite/sqflite.dart';
 import '../../../data/db.dart';
 import '../../../gps/route_models.dart';
 import '../../../sync/reset_gate.dart';
+import '../edit/ski_edits.dart';
 import '../ski_models.dart';
 import 'basemap_store.dart';
 import 'booklet_models.dart';
@@ -22,10 +23,6 @@ import 'piste_matcher.dart' as matcher;
 const _kResorts = 'takt_ski_resorts';
 const _kCheckins = 'takt_ski_checkins';
 const _kOverrides = 'takt_ski_booklet_overrides';
-
-/// Wie beim Anzeigen der Strecke: GPS-Punkte knapp neben dem Zeitfenster der
-/// Session gehören noch dazu (siehe `getWorkoutRoute`).
-const int _kClipPadMs = 5000;
 
 /// So lange holt ein zweiter Tipp entfernte Handhaken in ihre Saison zurück.
 const int _kUndoMs = 60 * 60 * 1000;
@@ -404,10 +401,10 @@ abstract final class BookletStore {
           if (isSkiSport(r['type'] as String?))
             (
               id: r['id'] as String,
-              fromMs: (r['start_ts'] as num).toInt() * 1000 - _kClipPadMs,
+              fromMs: (r['start_ts'] as num).toInt() * 1000 - kSkiClipPadMs,
               toMs: r['end_ts'] == null
                   ? 1 << 52
-                  : (r['end_ts'] as num).toInt() * 1000 + _kClipPadMs,
+                  : (r['end_ts'] as num).toInt() * 1000 + kSkiClipPadMs,
             ),
       ];
 
@@ -431,7 +428,7 @@ abstract final class BookletStore {
       ];
       final found = near.isEmpty
           ? const <String, List<BookletCheckin>>{}
-          : await _compute(db, s, near);
+          : await _compute(s, near);
       await db.transaction((txn) async {
         if (ResetGate.changedSince(gate)) return;
         // Während der Rechnung kann die Session oder das Gebiet gelöscht
@@ -519,16 +516,14 @@ abstract final class BookletStore {
   }
 
   static Future<Map<String, List<BookletCheckin>>> _compute(
-      Database db, _Session s, List<SkiResort> resorts) async {
-    final rows = await db.query('workout_route',
-        where: 'session_id = ? AND ts_ms >= ? AND ts_ms <= ?',
-        whereArgs: [s.id, s.fromMs, s.toMs],
-        orderBy: 'seq');
-    final raw = await LocalDb.skiTelemetry(s.id);
+      _Session s, List<SkiResort> resorts) async {
+    final rows = await skiRouteRows(s.id, s.fromMs, s.toMs);
+    final raw = await skiExtrasRaw(s.id);
     final id = s.id;
     return offMain(() {
-      final points = [for (final r in rows) RoutePoint.fromRow(r)];
-      final telemetry = SkiTelemetryData.decode(raw);
+      final telemetry = decodeSkiExtras(raw);
+      final points =
+          keptPoints([for (final r in rows) RoutePoint.fromRow(r)], telemetry);
       return {
         for (final r in resorts)
           r.id: matcher.matchSession(

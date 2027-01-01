@@ -152,6 +152,41 @@ class SkiSecondSample {
   }
 }
 
+/// Eine Korrektur an der Zeitleiste (Feature 25, B2): Von [fromMs] bis [toMs]
+/// war es [kind], oder es zählt gar nicht (`null`). Die Aufnahme bleibt, wie sie
+/// ist. Gilt für dieselbe Zeit mehr als eine, zählt die letzte.
+class SkiEdit {
+  const SkiEdit(this.fromMs, this.toMs, this.kind);
+  const SkiEdit.delete(this.fromMs, this.toMs) : kind = null;
+
+  final int fromMs, toMs;
+  final SkiSegmentKind? kind;
+
+  bool get deletes => kind == null;
+  bool covers(int tsMs) => tsMs >= fromMs && tsMs <= toMs;
+
+  static String encode(List<SkiEdit> edits) => jsonEncode([
+        for (final e in edits) [e.fromMs, e.toMs, e.kind?.name ?? 'deleted'],
+      ]);
+
+  static List<SkiEdit> decode(String? raw) {
+    if (raw == null) return const [];
+    try {
+      return [
+        for (final e in jsonDecode(raw) as List)
+          if (e case [final int from, final int to, final String kind]
+              when to >= from)
+            if (kind == 'deleted')
+              SkiEdit.delete(from, to)
+            else if (SkiSegmentKind.values.asNameMap()[kind] case final k?)
+              SkiEdit(from, to, k),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+}
+
 /// Persistierbares Telemetrie-Paket der Handy-Sensoren für eine Ski-Session.
 class SkiTelemetryData {
   final bool hasAccel;
@@ -165,6 +200,10 @@ class SkiTelemetryData {
   /// Das GPS läuft in der Pause weiter; für Pistenzeiten zählt sie nicht.
   final List<(int, int)> pausesMs;
 
+  /// Korrekturen von Hand. Sie liegen in einer eigenen Tabelle und stehen nie
+  /// in [encode]; gelöschte Zeiten fehlen hier auch bei den Sensorwerten.
+  final List<SkiEdit> edits;
+
   const SkiTelemetryData({
     this.hasAccel = false,
     this.hasGyro = false,
@@ -173,7 +212,10 @@ class SkiTelemetryData {
     this.jumps = const [],
     this.samples = const [],
     this.pausesMs = const [],
+    this.edits = const [],
   });
+
+  bool deleted(int tsMs) => edits.any((e) => e.deletes && e.covers(tsMs));
 
   bool get isEmpty =>
       turns.isEmpty && jumps.isEmpty && samples.isEmpty && pausesMs.isEmpty;
@@ -186,7 +228,22 @@ class SkiTelemetryData {
         jumps: jumps,
         samples: samples,
         pausesMs: pauses,
+        edits: edits,
       );
+
+  SkiTelemetryData withEdits(List<SkiEdit> edits) {
+    bool keep(int ts) => !edits.any((e) => e.deletes && e.covers(ts));
+    return SkiTelemetryData(
+      hasAccel: hasAccel,
+      hasGyro: hasGyro,
+      hasBarometer: hasBarometer,
+      turns: [for (final t in turns) if (keep(t.tsMs)) t],
+      jumps: [for (final j in jumps) if (keep(j.tsMs)) j],
+      samples: [for (final x in samples) if (keep(x.tsMs)) x],
+      pausesMs: pausesMs,
+      edits: edits,
+    );
+  }
 
   String encode() => jsonEncode({
         'v': 1,

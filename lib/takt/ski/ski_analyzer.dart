@@ -8,28 +8,44 @@
 
 import 'dart:math' as math;
 
+import 'package:collection/collection.dart' show IterableExtension;
+
 import '../../gps/route_math.dart' as rmath;
 import '../../gps/route_models.dart';
 import 'ski_models.dart';
 
 /// Analysiert eine Ski-/Snowboard-Route rein funktional.
 /// Gibt `null` zurück, wenn weniger als 2 GPS-Punkte vorliegen.
+///
+/// Stehen in [telemetry] Korrekturen (Feature 25, B2), dürfen gelöschte Zeiten
+/// in [points] nicht mehr vorkommen, siehe `keptPoints`.
 SkiAnalysis? analyzeSkiSession({
   required List<RoutePoint> points,
   List<HrSample> hr = const [],
   SkiTelemetryData? telemetry,
 }) {
   if (points.length < 2) return null;
+  final edits = telemetry?.edits ?? const <SkiEdit>[];
+  assert(edits.isEmpty || !points.any((p) => telemetry!.deleted(p.tsMs)));
+
+  // Hier wurde davor etwas gelöscht: Nichts reicht über die Stelle hinweg.
+  final cuts = [
+    for (var i = 0; i < points.length; i++)
+      i > 0 &&
+          edits.any((e) =>
+              e.deletes &&
+              e.fromMs > points[i - 1].tsMs &&
+              e.toMs < points[i].tsMs),
+  ];
 
   // 1) Schrittweiten mit Ski-Tempo-Limit (45 m/s) und GPS-Lücken.
-  final (:segDists, :gaps) = _steps(points);
+  final (:segDists, :gaps) = _steps(points, cuts);
 
   // 2) Höhenreihe auflösen (Barometer bevorzugt, sonst geglättete GPS-Höhe).
   // Lift und Abfahrt trennt die durchgehend geglättete Reihe: Setzt das GPS in
   // der Gondel immer wieder aus, wäre sonst jedes Stück ein eigener Lift. Alles
   // Gezeigte glättet nie über eine Lücke, sonst entstünde dort ein Steilstück.
   final (:raw, :window, :source) = _resolveAltitudes(points, telemetry);
-  final flow = raw == null ? null : _smoothAltitudes(raw, window);
   final alts =
       raw == null ? null : _smoothAltitudes(raw, window, gaps: gaps);
 
@@ -46,25 +62,20 @@ SkiAnalysis? analyzeSkiSession({
   ];
   final totalDist = lens.fold(0.0, (a, b) => a + b);
 
-  // 4) Segmentierung: Abfahrt / Lift / Pause.
-  final pointKinds = _classifyPoints(points, flow, flat, segDists);
-  final cable = flow == null
-      ? List.filled(points.length, false)
-      : _flatCables(points, flow, flat);
-  for (var i = 0; i < points.length; i++) {
-    if (cable[i]) pointKinds[i] = SkiSegmentKind.lift;
+  // 4) Segmentierung: Abfahrt / Lift / Pause, jedes Stück zwischen zwei
+  // gelöschten Zeiten für sich.
+  final mergedSegments = <_RawSeg>[];
+  for (var a = 0, b = 1; b <= points.length; b++) {
+    if (b < points.length && !cuts[b]) continue;
+    mergedSegments.addAll(_segmentsOf(
+      points.sublist(a, b),
+      raw == null ? null : _smoothAltitudes(raw.sublist(a, b), window),
+      segDists.sublist(a, b),
+      flat.sublist(a, b),
+      edits,
+    ).map((s) => s.shift(a)));
+    a = b;
   }
-  final mergedSegments = _ridesBetweenLifts(
-      points,
-      flow,
-      segDists,
-      flat,
-      _mergeSegments(
-          points,
-          flow,
-          segDists,
-          _blindLifts(points, flow, segDists,
-              _buildRawSegments(points, flow, segDists, pointKinds, cable))));
 
   // 5) Gültige Abfahrten & Lifte zählen und Run-Objekte bauen.
   final runs = <SkiRun>[];
@@ -138,9 +149,10 @@ SkiAnalysis? analyzeSkiSession({
   // weiterkam, weiß niemand, was das war: Diese Zeit zählt nirgends.
   var lostMs = 0;
   for (var i = 1; i < points.length; i++) {
-    if (gaps[i] &&
-        finalPointKinds[i] == SkiSegmentKind.pause &&
-        points[i].tsMs - points[i - 1].tsMs > 60000) {
+    if (cuts[i] ||
+        gaps[i] &&
+            finalPointKinds[i] == SkiSegmentKind.pause &&
+            points[i].tsMs - points[i - 1].tsMs > 60000) {
       lostMs += points[i].tsMs - points[i - 1].tsMs;
     }
   }
@@ -471,10 +483,12 @@ double? _peak(List<RoutePoint> pts, List<double?> speeds, int start, int end) {
   return p.best;
 }
 
-({List<double> segDists, List<bool> gaps}) _steps(List<RoutePoint> points) {
+({List<double> segDists, List<bool> gaps}) _steps(List<RoutePoint> points,
+    [List<bool>? cuts]) {
   final segDists = List<double>.filled(points.length, 0.0);
-  final gaps = List<bool>.filled(points.length, false);
+  final gaps = cuts?.toList() ?? List<bool>.filled(points.length, false);
   for (var i = 1; i < points.length; i++) {
+    if (gaps[i]) continue;
     final dt = points[i].tsMs - points[i - 1].tsMs;
     final d = rmath.haversineMeters(
       points[i - 1].lat,
@@ -546,6 +560,61 @@ double skiTilt(double grade) =>
     grade.abs() > .8 ? 1 : math.sqrt(1 + grade * grade);
 
 // ── Segmentierung ──────────────────────────────────────────────────────────
+
+List<_RawSeg> _segmentsOf(
+  List<RoutePoint> pts,
+  List<double>? alts,
+  List<double> segDists,
+  List<double?> speeds,
+  List<SkiEdit> edits,
+) {
+  final kinds = _classifyPoints(pts, alts, speeds, segDists);
+  final cable = alts == null
+      ? List.filled(pts.length, false)
+      : _flatCables(pts, alts, speeds);
+  for (var i = 0; i < pts.length; i++) {
+    if (cable[i]) kinds[i] = SkiSegmentKind.lift;
+  }
+  final found = _mergeSegments(
+      pts,
+      alts,
+      segDists,
+      _blindLifts(pts, alts, segDists,
+          _buildRawSegments(pts, alts, segDists, kinds, cable)));
+  return _ridesBetweenLifts(pts, alts, segDists, speeds,
+      _byHand(pts, alts, segDists, found, edits));
+}
+
+/// Setzt die von Hand gewählte Art ein (Feature 25, B2). Ein Abschnitt, der nur
+/// zum Teil darin liegt, behält den Rest.
+List<_RawSeg> _byHand(List<RoutePoint> pts, List<double>? alts,
+    List<double> segDists, List<_RawSeg> segs, List<SkiEdit> edits) {
+  if (edits.every((e) => e.deletes)) return segs;
+  final out = <_RawSeg>[];
+  var start = 0;
+  SkiSegmentKind? forced(int i) => edits
+      .lastWhereOrNull((e) => !e.deletes && e.covers(pts[i].tsMs))
+      ?.kind;
+  for (final s in segs) {
+    start = s.start;
+    var kind = forced(start);
+    for (var i = s.start; i <= s.end; i++) {
+      final next = i == s.end ? null : forced(i + 1);
+      if (i < s.end && next == kind) continue;
+      final last = out.lastOrNull;
+      if (kind != null && last != null && last.forced && last.kind == kind) {
+        out.last = _combine(pts, alts, segDists, kind, last.start, i,
+            forced: true);
+      } else {
+        out.add(_combine(pts, alts, segDists, kind ?? s.kind, start, i,
+            cable: kind == null && s.cable, forced: kind != null));
+      }
+      start = i + 1;
+      kind = next;
+    }
+  }
+  return out;
+}
 
 List<SkiSegmentKind> _classifyPoints(
   List<RoutePoint> pts,
@@ -674,7 +743,7 @@ bool _isCable(List<RoutePoint> pts, List<double> alts, List<double?> speeds,
 
 class _RawSeg {
   _RawSeg(this.kind, this.start, this.end, this.dist, this.elevDelta,
-      {this.cable = false, this.pauseMs = 0});
+      {this.cable = false, this.pauseMs = 0, this.forced = false});
   final SkiSegmentKind kind;
   final int start, end;
   final double dist, elevDelta;
@@ -684,6 +753,12 @@ class _RawSeg {
 
   /// Lange Stopps innerhalb einer Abfahrt.
   final int pauseMs;
+
+  /// Von Hand so gewählt: Das stellt keine Regel mehr in Frage.
+  final bool forced;
+
+  _RawSeg shift(int by) => _RawSeg(kind, start + by, end + by, dist, elevDelta,
+      cable: cable, pauseMs: pauseMs, forced: forced);
 }
 
 List<_RawSeg> _buildRawSegments(
@@ -736,7 +811,7 @@ List<_RawSeg> _blindLifts(List<RoutePoint> pts, List<double>? alts,
 /// dass man vom Fleck kommt. Ein Lift bringt einen auch weiter.
 bool _isLift(_RawSeg s) =>
     s.kind == SkiSegmentKind.lift &&
-    (s.cable || s.elevDelta >= 25 && s.dist >= 100);
+    (s.forced || s.cable || s.elevDelta >= 25 && s.dist >= 100);
 
 /// Ab so langer Pause am Stück beginnt eine neue Abfahrt.
 const int _kNewRideMs = 15 * 60000;
@@ -754,7 +829,7 @@ List<_RawSeg> _ridesBetweenLifts(List<RoutePoint> pts, List<double>? alts,
   void ride(List<_RawSeg> part) {
     bool moves(_RawSeg s) =>
         s.kind == SkiSegmentKind.downhill &&
-        (s.elevDelta <= -5 || s.dist >= 50);
+        (s.forced || s.elevDelta <= -5 || s.dist >= 50);
     final first = part.indexWhere(moves), last = part.lastIndexWhere(moves);
     _RawSeg calm(_RawSeg s) => _RawSeg(
         SkiSegmentKind.pause, s.start, s.end, s.dist, s.elevDelta);
@@ -764,6 +839,7 @@ List<_RawSeg> _ridesBetweenLifts(List<RoutePoint> pts, List<double>? alts,
     ];
     // Zum Lift vorrücken nach langem Stehen gehört nicht mehr dazu.
     bool shuffle(_RawSeg s, _RawSeg a, _RawSeg b) =>
+        !s.forced &&
         s.elevDelta > -10 &&
         pts[b.start].tsMs - pts[a.end].tsMs >= _kLongStopMs;
     while (down.length > 1 && shuffle(down.last, down[down.length - 2], down.last)) {
@@ -785,9 +861,10 @@ List<_RawSeg> _ridesBetweenLifts(List<RoutePoint> pts, List<double>? alts,
     final all = _combine(pts, alts, segDists, SkiSegmentKind.downhill,
         down.first.start, down.last.end,
         pauseMs: pauseMs);
-    final valid = all.elevDelta <= -15 &&
-        all.dist >= 100 &&
-        (_peak(pts, speeds, all.start, all.end) ?? double.infinity) >= 3;
+    final valid = down.any((s) => s.forced) ||
+        all.elevDelta <= -15 &&
+            all.dist >= 100 &&
+            (_peak(pts, speeds, all.start, all.end) ?? double.infinity) >= 3;
     out
       ..addAll(part.where((s) => s.end < all.start).map(calm))
       ..add(valid ? all : calm(all))
@@ -813,12 +890,30 @@ List<_RawSeg> _ridesBetweenLifts(List<RoutePoint> pts, List<double>? alts,
     return true;
   }
 
+  // Ein Stück Lift von Hand ergänzt: Das gehört zu dem Lift daneben.
+  bool touches(_RawSeg a, _RawSeg b) =>
+      (a.forced || b.forced) &&
+      b.start == a.end + 1 &&
+      pts[b.start].tsMs - pts[a.end].tsMs <= 60000;
+
   var part = <_RawSeg>[];
   int? lastDown; // Ende des letzten Fahrens
   for (var s in segs) {
+    if (s.forced && s.kind == SkiSegmentKind.pause) {
+      ride(part);
+      part = [];
+      lastDown = null;
+      out.add(s);
+      continue;
+    }
     if (_isLift(s)) {
-      if (out.isNotEmpty && _isLift(out.last) && rollsOn(out.last, s)) {
-        s = _combine(pts, alts, segDists, s.kind, out.removeLast().start, s.end);
+      final last = out.lastOrNull;
+      if (last != null &&
+          _isLift(last) &&
+          (touches(last, s) || rollsOn(last, s))) {
+        out.removeLast();
+        s = _combine(pts, alts, segDists, s.kind, last.start, s.end,
+            cable: last.cable || s.cable, forced: last.forced || s.forced);
       } else {
         ride(part);
       }
@@ -916,13 +1011,15 @@ _RawSeg _combine(
   int end, {
   bool cable = false,
   int pauseMs = 0,
+  bool forced = false,
 }) {
   var d = 0.0;
   for (var k = start + 1; k <= end; k++) {
     d += segDists[k];
   }
   final de = alts == null ? 0.0 : alts[end] - alts[start];
-  return _RawSeg(kind, start, end, d, de, cable: cable, pauseMs: pauseMs);
+  return _RawSeg(kind, start, end, d, de,
+      cable: cable, pauseMs: pauseMs, forced: forced);
 }
 
 /// Gefälle zwischen zwei Punkten, bergauf negativ.

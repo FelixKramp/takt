@@ -10,6 +10,8 @@
 
 import 'dart:math' as math;
 
+import 'package:collection/collection.dart' show IterableExtension;
+
 import '../../../gps/route_models.dart';
 import '../ski_analyzer.dart';
 import '../ski_models.dart';
@@ -65,14 +67,17 @@ List<BookletCheckin> matchSession({
   final ski = analyzeSkiSession(points: points, telemetry: telemetry);
   if (ski == null) return const [];
   final plane = MeterPlane(resort.box.center);
-  final track = _Track(points, ski.profile, plane);
+  final track = _Track(
+      points, ski.profile, plane, telemetry?.edits ?? const <SkiEdit>[]);
   final legs = _legs(points, ski.profile);
   final out = <BookletCheckin>[];
 
   for (final leg in legs) {
     final samples = leg.lift
-        ? track.resample(leg.start, leg.end, _kMaxLiftGapM, _kMaxLiftGapMs)
-        : track.resample(leg.start, leg.end, _kMaxPisteGapM, _kMaxPisteGapMs);
+        ? track.resample(leg.start, leg.end, _kMaxLiftGapM, _kMaxLiftGapMs,
+            SkiSegmentKind.lift)
+        : track.resample(leg.start, leg.end, _kMaxPisteGapM, _kMaxPisteGapMs,
+            SkiSegmentKind.downhill);
     if (samples.length < 2) continue;
     if (leg.lift) {
       for (final l in resort.lifts) {
@@ -201,29 +206,46 @@ class _Sample {
 }
 
 class _Track {
-  _Track(this.pts, this.profile, MeterPlane plane)
+  _Track(this.pts, this.profile, MeterPlane plane, this.edits)
       : xs = [for (final p in pts) plane.x(p.lng)],
         ys = [for (final p in pts) plane.y(p.lat)];
 
   final List<RoutePoint> pts;
   final List<SkiProfilePoint> profile;
   final List<double> xs, ys;
+  final List<SkiEdit> edits;
+
+  /// Feature 25 (B2): Von Hand zu etwas anderem erklärt, zählt hier nicht.
+  bool _out(int i, SkiSegmentKind as) =>
+      (edits.lastWhereOrNull((e) => e.covers(pts[i].tsMs))?.kind ?? as) != as;
+
+  /// Zwischen den beiden Punkten wurde etwas gelöscht.
+  bool _cut(int a, int b) => edits.any(
+      (e) => e.deletes && e.fromMs > pts[a].tsMs && e.toMs < pts[b].tsMs);
 
   double dist(int i, int j) {
     final dx = xs[j] - xs[i], dy = ys[j] - ys[i];
     return math.sqrt(dx * dx + dy * dy);
   }
 
-  List<_Sample> resample(int start, int end, double maxGapM, int maxGapMs) {
-    final out = <_Sample>[
-      _Sample(xs[start], ys[start], pts[start].tsMs.toDouble(), start, -1),
-    ];
-    for (var i = start + 1; i <= end; i++) {
-      final dt = pts[i].tsMs - pts[i - 1].tsMs;
+  List<_Sample> resample(
+      int start, int end, double maxGapM, int maxGapMs, SkiSegmentKind as) {
+    final out = <_Sample>[];
+    var fresh = true;
+    for (var i = start; i <= end; i++) {
+      if (edits.isNotEmpty && _out(i, as)) {
+        fresh = true;
+        continue;
+      }
+      final dt = i == start ? 1 : pts[i].tsMs - pts[i - 1].tsMs;
       if (dt <= 0) continue;
-      final d = dist(i - 1, i);
+      final d = fresh ? 0.0 : dist(i - 1, i);
       // Im Stand kommen keine Punkte: lange Zeit bei wenig Weg ist keine Lücke.
-      if (d > maxGapM || (dt > maxGapMs && d > 60)) {
+      if (fresh ||
+          d > maxGapM ||
+          (dt > maxGapMs && d > 60) ||
+          edits.isNotEmpty && _cut(i - 1, i)) {
+        fresh = false;
         out.add(_Sample(xs[i], ys[i], pts[i].tsMs.toDouble(), i, -1));
         continue;
       }

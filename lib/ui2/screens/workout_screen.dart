@@ -34,6 +34,8 @@ import '../../state/units_controller.dart';
 // TAKT (Feature 18): Direktstart eines Gym-Trainingsplans aus Gesundheit → Training.
 import '../../takt/plans/plan_models.dart' show TaktWorkoutPlan;
 // TAKT (Feature 21): Ski- & Snowboard-Auswertung und Live-Bridge.
+import '../../takt/ski/edit/ski_edits.dart' show loadSkiExtras;
+import '../../takt/ski/edit/ski_result.dart' show trimSkiResult;
 import '../../takt/ski/ski_analyzer.dart' show analyzeSkiSession;
 import '../../takt/ski/ski_models.dart' show SkiTelemetryData, isSkiSport;
 import '../activity/catalogue.dart';
@@ -1485,7 +1487,7 @@ Future<ActivityResult> _finishSession(
       SkiTelemetryData? skiTelemetry;
       if (isSkiSport(draft.activity.typeKey)) {
         try {
-          skiTelemetry = SkiTelemetryData.decode(await LocalDb.skiTelemetry(id));
+          skiTelemetry = await loadSkiExtras(id);
         } catch (_) {}
       }
       return _withRoute(draft, route, skiTelemetry: skiTelemetry);
@@ -1532,6 +1534,8 @@ ActivityResult _withRoute(
   WorkoutRoute route, {
   SkiTelemetryData? skiTelemetry,
 }) {
+  // TAKT (Feature 25, B2): ohne das, was von Hand gelöscht ist.
+  (r, route) = trimSkiResult(r, route, skiTelemetry);
   final pts = route.points;
   final alt = [for (final p in pts) p.alt];
   final haveAlt = alt.every((a) => a != null) && alt.length > 1;
@@ -1802,7 +1806,7 @@ Future<ActivityResult> _detailOf(
       SkiTelemetryData? skiTelemetry;
       if (isSkiSport(out.activity.typeKey)) {
         try {
-          skiTelemetry = SkiTelemetryData.decode(await LocalDb.skiTelemetry(w.id));
+          skiTelemetry = await loadSkiExtras(w.id);
         } catch (_) {}
       }
       out = _withRoute(out, route, skiTelemetry: skiTelemetry);
