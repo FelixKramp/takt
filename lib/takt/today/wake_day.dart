@@ -449,10 +449,12 @@ Future<TaktDayLoaded> loadTaktDay(
   final clock = now ?? taktNow();
   final calToday = todayLabel(clock);
   final rawDaysF = repo.availableDays();
+  final sessionDaysF = _softList(repo.sessionDays);
   final todayBundleF = repo.getToday();
   final todaySleepF = _softMap(() => repo.getDaySleepV2(calToday));
 
-  final rawDays = await rawDaysF;
+  // Feature 25, A3: Ein Tag mit Training gehört dazu, auch ohne Band-Daten.
+  final rawDays = {...await rawDaysF, ...await sessionDaysF}.toList();
   final todayBundle = await todayBundleF;
   final rawTodaySleep = await todaySleepF;
 

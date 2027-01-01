@@ -1051,6 +1051,17 @@ class LocalRepositoryImpl extends LocalRepository {
       (db) => LocalDb.availableDayIds(executor: db));
 
   @override
+  Future<List<String>> sessionDays() => LocalDb.sessionDayIds();
+
+  @override
+  Future<List<Map<String, dynamic>>> sessionsBetween(
+          int fromSec, int toSec) async =>
+      [
+        for (final r in await LocalDb.sessionsInRange(fromSec, toSec - 1))
+          _workoutOf(r),
+      ];
+
+  @override
   Future<Map<String, dynamic>> getDaySleep(String date) => _daySleep(date);
 
   @override

@@ -81,9 +81,10 @@ class RouteTracker {
   /// Sekunden hinterher und kappt jede Spitze.
   final bool rawSpeed;
 
-  /// TAKT (Feature 25): Nummer des ersten Punkts. Eine nach einem Abbruch
-  /// fortgesetzte Aufnahme hängt an, statt die Punkte von vorher zu ersetzen.
-  final int firstSeq;
+  /// TAKT (Feature 25): Punkte aus der Zeit vor einem Abbruch. Die fortgesetzte
+  /// Aufnahme hängt dahinter an, statt sie zu ersetzen; Strecke und Karte laufen
+  /// weiter, die Lücke dazwischen zählt nicht als Weg.
+  final List<RoutePoint> earlier;
 
   /// No accepted fix for this long while running → [stalled] flips true. This
   /// is DISTINCT from [error] (an explicit stream error): geolocator can just
@@ -105,10 +106,17 @@ class RouteTracker {
     this.zoneNow,
     this.onPoint,
     this.rawSpeed = false,
-    this.firstSeq = 0,
+    this.earlier = const [],
     this.stallAfter = const Duration(seconds: 15),
     this.pathEmitEvery = const Duration(seconds: 1),
-  }) : _seq = firstSeq;
+  }) : _seq = earlier.isEmpty ? 0 : earlier.last.seq + 1 {
+    if (earlier.isEmpty) return;
+    _firstSeq = _seq;
+    _vertices.addAll([for (final p in earlier) RouteVertex(p.latLng, null)]);
+    path.value = List<RouteVertex>.unmodifiable(_vertices);
+    distanceMeters.value = rmath.totalDistanceMeters(earlier);
+    _movingMs = rmath.movingSeconds(earlier) * 1000;
+  }
 
   /// Minimum spacing between [path] emissions (the ~1/s throttle — see the fix
   /// handler). Injectable so tests that feed many fixes inside one wall-clock
@@ -143,6 +151,7 @@ class RouteTracker {
   final List<RoutePoint> _buffer = [];
   final List<RouteVertex> _vertices = [];
   int _seq;
+  int _firstSeq = 0;
   RoutePoint? _last;
   int _rejectStreak = 0;
   int _movingMs = 0;
@@ -163,7 +172,7 @@ class RouteTracker {
   int _lastPathEmitMs = 0;
 
   bool get isRunning => _sub != null && !_stopped;
-  int get pointCount => _seq - firstSeq;
+  int get pointCount => _seq - _firstSeq;
 
   /// Moving time in seconds so far — the sum of inter-fix intervals, excluding
   /// gaps > 60 s (paused / no signal). Drives the LIVE pace so pre-first-fix
@@ -175,6 +184,27 @@ class RouteTracker {
     if (_sub != null) return;
     _stopped = false;
     _lastFixAt = clock.now();
+    _listen(source);
+    // Proactive watchdog — a stalled (not errored) stream never fires onError,
+    // so this is the only way to detect "fixes just stopped arriving" instead
+    // of waiting forever with a stale last-known position.
+    _watchdog = Timer.periodic(const Duration(seconds: 5), (_) {
+      if (_stopped) return;
+      final quiet = clock.now().difference(_lastFixAt) >= stallAfter;
+      if (quiet != stalled.value) stalled.value = quiet;
+    });
+  }
+
+  /// TAKT (Feature 25): verstummtes GPS neu anfordern. Was im Hintergrund ohne
+  /// Erlaubnis gestartet wurde, liefert auch im Vordergrund nicht von selbst.
+  Future<void> restart(Stream<GpsSample> Function() source) async {
+    if (_stopped || _sub == null) return;
+    await _sub?.cancel();
+    if (_stopped) return;
+    _listen(source());
+  }
+
+  void _listen(Stream<GpsSample> source) {
     _sub = source.listen(
       _onSample,
       onError: (Object e) {
@@ -188,14 +218,6 @@ class RouteTracker {
       },
       cancelOnError: false,
     );
-    // Proactive watchdog — a stalled (not errored) stream never fires onError,
-    // so this is the only way to detect "fixes just stopped arriving" instead
-    // of waiting forever with a stale last-known position.
-    _watchdog = Timer.periodic(const Duration(seconds: 5), (_) {
-      if (_stopped) return;
-      final quiet = clock.now().difference(_lastFixAt) >= stallAfter;
-      if (quiet != stalled.value) stalled.value = quiet;
-    });
   }
 
   void _onSample(GpsSample s) {
@@ -206,8 +228,8 @@ class RouteTracker {
     _lastFixAt = clock.now();
     if (stalled.value) stalled.value = false;
 
-    var gapBefore = false;
     final prev = _last;
+    var gapBefore = prev == null && earlier.isNotEmpty;
     if (prev != null) {
       final jump = haversineMeters(prev.lat, prev.lng, s.lat, s.lng);
       final dtMs = s.tsMs - prev.tsMs;

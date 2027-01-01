@@ -6,6 +6,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/gps/route_models.dart';
 import 'package:openstrap_edge/gps/route_tracker.dart';
 import 'package:openstrap_edge/takt/ski/ski_analyzer.dart';
+import 'package:openstrap_edge/takt/ski/ski_controller.dart';
+import 'package:openstrap_edge/takt/ski/ski_imu.dart';
 import 'package:openstrap_edge/takt/ski/ski_models.dart';
 
 const _t0 = 1798790400000;
@@ -314,6 +316,43 @@ void main() {
         ..lift(200)
         ..run(120);
       expect(analyzeSkiSession(points: day.pts)!.runs, hasLength(1));
+    });
+  });
+
+  group('live', () {
+    TaktSkiController drive(List<RoutePoint> pts) {
+      final c = TaktSkiController(
+          sensorStreamFactory: () => const Stream<SkiImuFrame>.empty())
+        ..start();
+      pts.forEach(c.onRoutePoint);
+      return c;
+    }
+
+    test('A1: die Live-Anzeige zeigt dasselbe Höchsttempo wie die Auswertung',
+        () {
+      final day = Day()..ride(_dash(45, 70, 4), grade: .3);
+      final c = drive(day.pts);
+      final want = analyzeSkiSession(points: day.pts)!.maxSpeedMps;
+      expect(_kmh(c.listenable.value.maxSpeedMps), closeTo(_kmh(want), 2));
+      expect(_kmh(want), closeTo(70 * math.sqrt(1.09), 2));
+      c.dispose();
+    });
+
+    test('A1: ein einzelner GPS-Sprung wird live nie zum Höchsttempo', () {
+      final day = Day()..run(60, kmh: 40);
+      final i = day.pts.length - 20;
+      final p = day.pts[i];
+      day.pts[i] = RoutePoint(
+          seq: p.seq,
+          tsMs: p.tsMs,
+          lat: p.lat,
+          lng: p.lng,
+          alt: p.alt,
+          accuracy: 4,
+          speed: 120 / 3.6);
+      final c = drive(day.pts);
+      expect(_kmh(c.listenable.value.maxSpeedMps), lessThan(56));
+      c.dispose();
     });
   });
 }

@@ -191,6 +191,16 @@ abstract class LocalRepository {
   Future<List<String>> availableDays() =>
       throw UnimplementedError('re-layer: availableDays');
 
+  /// TAKT (Feature 25): Tage mit einem Training, auch ganz ohne Band-Daten.
+  /// Der Tages-Schalter von Heute nimmt sie dazu.
+  Future<List<String>> sessionDays() async => const [];
+
+  /// TAKT (Feature 25): Trainings mit Beginn in [fromSec, toSec), in der Form
+  /// von [getWorkouts], beliebig weit zurück.
+  Future<List<Map<String, dynamic>>> sessionsBetween(
+          int fromSec, int toSec) async =>
+      const [];
+
   // ── trends + records + charts ────────────────────────────────────────────────
   Future<Map<String, dynamic>> getRecords() =>
       throw UnimplementedError('re-layer: getRecords');

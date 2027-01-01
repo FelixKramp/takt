@@ -259,9 +259,16 @@ class _TaktTodayScreenState extends State<TaktTodayScreen>
         for (final w in (raw is List ? raw : const []))
           if (w is Map) w.cast<String, dynamic>(),
       ];
-      // W21: Für Tage > 30 Tage liefert getWorkouts('month') keine Einträge mehr;
-      // lade Sessions aus der Tages-Timeline als Fallback:
-      if (workouts.isEmpty && now.difference(dayDt).inDays > 30) {
+      // W21: Für Tage > 30 Tage liefert getWorkouts('month') keine Einträge mehr
+      // (die jüngeren aber schon): Sessions des Tages direkt laden, sonst aus
+      // der Tages-Timeline. Die gibt es nur an Tagen mit Band-Daten.
+      if (now.difference(dayDt).inDays > 29) {
+        try {
+          workouts = await repo.sessionsBetween(
+              loaded.window.fromSec, loaded.window.toSec);
+        } catch (_) {}
+      }
+      if (workouts.isEmpty && now.difference(dayDt).inDays > 29) {
         try {
           final tl = await repo.getDayTimeline(loaded.dayId);
           final sessions = tl['sessions'] as List?;

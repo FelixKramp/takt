@@ -11,6 +11,7 @@ import 'package:flutter/foundation.dart';
 
 import '../../gps/route_math.dart' as rmath;
 import '../../gps/route_models.dart';
+import 'ski_analyzer.dart' show HeldPeak, skiTilt;
 import 'ski_imu.dart';
 import 'ski_models.dart';
 import 'ski_sensors.dart';
@@ -104,14 +105,15 @@ class TaktSkiController implements LiveSkiBridge {
 
   double? _lastAltM;
   double? _currentSpeedMps;
-  double? _maxSpeedMps;
+  // Höchsttempo nach derselben Regel wie die Auswertung (Feature 25, A1).
+  final HeldPeak _dayPeak = HeldPeak();
+  HeldPeak _runPeak = HeldPeak();
   SkiSegmentKind _phase = SkiSegmentKind.pause;
 
   // Laufende Abfahrt
   bool _inRun = false;
   double _runDropM = 0;
   double _runDistM = 0;
-  double _runMaxSpeed = 0;
   int _runStartMs = 0;
   int? _nonDownhillSinceMs;
 
@@ -187,6 +189,17 @@ class TaktSkiController implements LiveSkiBridge {
     _pauses.add((from, to < from ? from : to));
   }
 
+  /// Punkte aus der Zeit vor einem Abbruch (Feature 25): zählen mit, als wären
+  /// sie gerade gefahren worden.
+  void replay(List<RoutePoint> earlier) {
+    _replaying = true;
+    earlier.forEach(onRoutePoint);
+    _replaying = false;
+    _emitIfChanged(force: true);
+  }
+
+  bool _replaying = false;
+
   /// Wird von `WorkoutController` bei jedem akzeptierten GPS-Punkt aufgerufen.
   void onRoutePoint(RoutePoint p) {
     if (!_running || _disposed || _paused) return;
@@ -238,11 +251,13 @@ class TaktSkiController implements LiveSkiBridge {
         p.speed! >= 0 &&
         p.speed! <= kSkiMaxPlausibleSpeedMps &&
         !(p.speed! < 0.2 && derivedSpeed != null && derivedSpeed >= 1.5);
-    final speed = usablePlatformSpeed
+    final flat = usablePlatformSpeed
         ? p.speed
         : (derivedSpeed != null && derivedSpeed <= kSkiMaxPlausibleSpeedMps
             ? derivedSpeed
             : null);
+    final tilt = _tilt(p, altNow, stepDist);
+    final speed = flat == null ? null : flat * tilt;
     _currentSpeedMps = speed;
 
     _window.add((
@@ -250,7 +265,7 @@ class TaktSkiController implements LiveSkiBridge {
       lat: p.lat,
       lng: p.lng,
       alt: altNow,
-      speed: speed,
+      speed: flat,
     ));
     while (_window.length > 3 && p.tsMs - _window.first.tsMs > 15000) {
       _window.removeAt(0);
@@ -281,7 +296,8 @@ class TaktSkiController implements LiveSkiBridge {
         _inRun = true;
         _runDropM = 0;
         _runDistM = 0;
-        _runMaxSpeed = 0;
+        _runPeak = HeldPeak();
+        _dayPeak.cut();
         _runStartMs = p.tsMs;
       }
       if (altNow != null && _lastAltM != null) {
@@ -290,12 +306,13 @@ class TaktSkiController implements LiveSkiBridge {
           _runDropM += dAlt;
         }
       }
-      _runDistM += stepDist;
+      _runDistM += stepDist * tilt;
       if (speed != null) {
-        if (speed > _runMaxSpeed) _runMaxSpeed = speed;
-        if (_maxSpeedMps == null || speed > _maxSpeedMps!) {
-          _maxSpeedMps = speed;
-        }
+        _runPeak.add(p.tsMs, speed);
+        _dayPeak.add(p.tsMs, speed);
+      } else {
+        _runPeak.cut();
+        _dayPeak.cut();
       }
     } else if (_inRun) {
       if (newPhase == SkiSegmentKind.lift) {
@@ -310,6 +327,23 @@ class TaktSkiController implements LiveSkiBridge {
 
     _lastAltM = altNow;
     _emitIfChanged(force: true);
+  }
+
+  /// Hangfaktor über die letzten rund acht Sekunden (Feature 25, A2).
+  double _tilt(RoutePoint p, double? altNow, double stepDist) {
+    if (altNow == null) return 1;
+    var dist = stepDist;
+    ({int tsMs, double lat, double lng, double? alt, double? speed})? from;
+    for (var i = _window.length - 1; i >= 0; i--) {
+      final w = _window[i];
+      if (w.alt == null || p.tsMs - w.tsMs > 8000) break;
+      if (from != null) {
+        dist += rmath.haversineMeters(w.lat, w.lng, from.lat, from.lng);
+      }
+      from = w;
+    }
+    if (from == null || dist < 8) return 1;
+    return skiTilt((altNow - from.alt!) / dist);
   }
 
   SkiSegmentKind _detectPhase() {
@@ -354,11 +388,10 @@ class TaktSkiController implements LiveSkiBridge {
       _bankedVertDropM += _runDropM;
       _bankedDownhillDistM += _runDistM;
       _lastRunVertM = _runDropM;
-      _lastRunMaxSpeed = _runMaxSpeed > 0 ? _runMaxSpeed : null;
+      _lastRunMaxSpeed = _runPeak.best;
     }
     _runDropM = 0;
     _runDistM = 0;
-    _runMaxSpeed = 0;
   }
 
   List<LiveSkiRoutePoint> _normalisedLiveRoute() {
@@ -391,7 +424,7 @@ class TaktSkiController implements LiveSkiBridge {
   }
 
   void _emitIfChanged({bool force = false}) {
-    if (_disposed) return;
+    if (_disposed || _replaying) return;
     final activeRuns = _runCount + (_inRun && _runDropM >= 25.0 ? 1 : 0);
     final liveVert = _bankedVertDropM + (_inRun ? _runDropM : 0);
     final liveDist = _bankedDownhillDistM + (_inRun ? _runDistM : 0);
@@ -402,7 +435,7 @@ class TaktSkiController implements LiveSkiBridge {
         (_baroMaxDelta! - _baroMinDelta!) >= 2.0;
 
     final sig = '${_phase.index}|${_window.isNotEmpty}|$_paused|'
-        '${_currentSpeedMps?.round()}|${_maxSpeedMps?.round()}|'
+        '${_currentSpeedMps?.round()}|${_dayPeak.best?.round()}|'
         '${_lastAltM?.round()}|${liveVert.round()}|${(liveDist / 50).round()}|'
         '$activeRuns|${_imu.turnCount}|${_imu.sessionMaxG?.toStringAsFixed(1)}|'
         '${_imu.lastTurn?.radiusM?.round()}|${_imu.jumpCount}|'
@@ -414,7 +447,7 @@ class TaktSkiController implements LiveSkiBridge {
       phase: _paused ? SkiSegmentKind.pause : _phase,
       hasGpsFix: _window.isNotEmpty,
       currentSpeedMps: _currentSpeedMps,
-      maxSpeedMps: _maxSpeedMps,
+      maxSpeedMps: _dayPeak.best,
       currentAltM: _lastAltM,
       verticalDropM: liveVert,
       downhillDistanceM: liveDist,

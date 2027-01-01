@@ -10683,6 +10683,18 @@ class LocalDb {
     ];
   }
 
+  /// TAKT (Feature 25): Tage, an denen ein beendetes Training begonnen hat.
+  static Future<List<String>> sessionDayIds() async {
+    final db = await instance;
+    final rows = await db.rawQuery(
+        "SELECT start_ts FROM sessions WHERE status IS NOT 'live'");
+    return {
+      for (final r in rows)
+        dayLabelOf(DateTime.fromMillisecondsSinceEpoch(
+            (r['start_ts'] as num).toInt() * 1000)),
+    }.toList();
+  }
+
   /// The set of day_id labels that already have a REAL, COMPLETE result at
   /// [algoVersion]. Used by the raw-pruning guard to decide what's safe to
   /// prune - a day that only ever got a skip-marker (its derivation threw)

@@ -30,6 +30,8 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
+import 'package:flutter/widgets.dart'
+    show AppLifecycleState, WidgetsBinding;
 import 'package:openstrap_analytics/onehz.dart' as ana;
 
 import '../ble/hrs_link.dart';
@@ -48,6 +50,7 @@ import '../takt/ski/booklet/booklet_store.dart' show BookletStore;
 import '../takt/ski/ski_controller.dart';
 import '../takt/ski/ski_models.dart' show isSkiSport, kSkiMaxPlausibleSpeedMps;
 import '../gps/route_math.dart' as rmath;
+import '../gps/route_models.dart';
 import '../gps/gps_source.dart';
 import '../gps/route_tracker.dart';
 import '../gps/route_types.dart';
@@ -650,8 +653,25 @@ class WorkoutController {
     // GPS points with no session row are the worst thing to leave behind.
     final resetGen = ResetGate.generation;
     final ski = isSkiSport(type);
+    // TAKT (Feature 25): Was vor einem Abbruch schon aufgezeichnet war, bleibt;
+    // die Aufnahme hängt dahinter an.
+    var earlier = const <RoutePoint>[];
+    try {
+      earlier = [
+        for (final r in await LocalDb.routePoints(id)) RoutePoint.fromRow(r),
+      ];
+    } catch (e) {
+      _log('[workout] earlier route of $id not readable: $e');
+    }
+    if (_hostDisposed() || activeWorkout?.workoutId != id) return;
+    // A stop already past its route teardown still holds the session while it
+    // saves; a tracker started now would outlive it and keep the GPS on.
+    if (_routeTracker != null || _stopping != null) return;
+    if (ski && earlier.isNotEmpty) _skiController?.replay(earlier);
     final tracker = RouteTracker(
       maxSpeedMps: ski ? kSkiMaxPlausibleSpeedMps : rmath.kMaxPlausibleSpeedMps,
+      rawSpeed: ski,
+      earlier: earlier,
       sink: (batch) async {
         if (ResetGate.changedSince(resetGen)) {
           throw StateError('data reset in progress');
@@ -666,11 +686,7 @@ class WorkoutController {
     );
     _routeTracker = tracker;
     try {
-      tracker.start(
-        GpsSource.stream(
-          intervalDuration: ski ? const Duration(seconds: 1) : null,
-        ),
-      );
+      tracker.start(_routeStream(type));
     } catch (_) {
       _routeTracker = null;
       routeLocationIssue = GpsPermissionStatus.error;
@@ -684,12 +700,35 @@ class WorkoutController {
     _log('Route tracking started for $type.');
   }
 
+  Stream<GpsSample> _routeStream(String type) => GpsSource.stream(
+        intervalDuration:
+            isSkiSport(type) ? const Duration(seconds: 1) : null,
+      );
+
   /// Re-attempt route tracking after the user fixed permissions (returns from
   /// Settings). No-op unless a route-eligible session is live without a tracker.
   Future<void> retryRouteTracking() async {
     final w = activeWorkout;
     if (w == null || w.workoutId == null || _routeTracker != null) return;
     await _maybeStartRouteTracking(w.workoutId!, w.type);
+  }
+
+  /// TAKT (Feature 25): Die App ist wieder vorn. Nach einem Abbruch durfte der
+  /// Dienst sein Standort-Recht im Hintergrund nicht holen, jetzt schon; ein
+  /// stummes GPS wird neu angefordert. Wurde der Standort inzwischen erlaubt,
+  /// startet die Aufnahme. Fragt nie selbst nach einer Erlaubnis: Der Dialog
+  /// würde die App verlassen und hier wieder landen.
+  Future<void> resumeRouteTracking() async {
+    final w = activeWorkout;
+    final id = w?.workoutId;
+    if (w == null || id == null || !typeRecordsRoute(w.type)) return;
+    final rt = _routeTracker;
+    if (rt != null) {
+      unawaited(EdgeTracking.start(location: true));
+      if (rt.stalled.value) await rt.restart(() => _routeStream(w.type));
+    } else if (routeLocationIssue != null && await GpsSource.isGranted()) {
+      await _maybeStartRouteTracking(id, w.type);
+    }
   }
 
   /// If the Live Activity's Finish button was tapped (App Intent set the flag),
@@ -741,6 +780,8 @@ class WorkoutController {
   ///   live" banner. duration_min/calories are left unset rather than guessed
   ///   (we don't know the real end time or effort).
   static const int _kMaxLiveWorkoutAgeMs = 6 * 60 * 60 * 1000; // 6h
+  // TAKT (Feature 25): Ein Skitag geht von der ersten bis zur letzten Gondel.
+  static const int _kMaxLiveSkiAgeMs = 12 * 60 * 60 * 1000;
   Future<void> reconcileOrphanedLiveWorkout() {
     final f = _reconcileOrphanedLiveWorkout();
     _reconciling = f;
@@ -774,7 +815,10 @@ class WorkoutController {
       for (final row in rows) {
         final startSec = (row['start_ts'] as num?)?.toInt();
         final ageMs = startSec == null ? null : nowMs - startSec * 1000;
-        if (!resumed && ageMs != null && ageMs >= 0 && ageMs <= _kMaxLiveWorkoutAgeMs) {
+        final maxAgeMs = isSkiSport(row['type'] as String?)
+            ? _kMaxLiveSkiAgeMs
+            : _kMaxLiveWorkoutAgeMs;
+        if (!resumed && ageMs != null && ageMs >= 0 && ageMs <= maxAgeMs) {
           resumed = true;
           final startMs = startSec! * 1000;
           final id = row['id'] as String? ?? 'w$startMs';
@@ -855,6 +899,7 @@ class WorkoutController {
           // rows (`id` is unchanged), so the pre-restart part of the route is
           // kept and the gap shows honestly as a segment break.
           unawaited(_maybeStartRouteTracking(id, activeWorkout!.type));
+          _askToContinueIfMute(activeWorkout!, resumedAtMs: nowMs);
           _sensorArms++;
           unawaited(HrsLink.instance.arm());
           unawaited(PolarPmdLink.instance.arm());
@@ -920,6 +965,42 @@ class WorkoutController {
       _log('[workout] reconcile orphaned live session failed: $e');
     }
   }
+
+  /// TAKT (Feature 25): So lange darf eine im Hintergrund fortgesetzte Aufnahme
+  /// ohne neuen Punkt bleiben, bevor Takt zum Weitermachen auffordert.
+  Duration muteRouteAfter = const Duration(seconds: 25);
+
+  /// TAKT (Feature 25): Android hat die App unterwegs beendet und im Hintergrund
+  /// neu gestartet. Ohne „Standort immer“ bekommt sie dort kein GPS, das geht
+  /// erst wieder, wenn jemand sie öffnet. Also darum bitten, einmal je Abbruch.
+  void _askToContinueIfMute(LiveWorkoutState w, {required int resumedAtMs}) {
+    if (!typeRecordsRoute(w.type)) return;
+    Timer(muteRouteAfter, () async {
+      if (_hostDisposed() || !identical(activeWorkout, w)) return;
+      if (WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed) {
+        return;
+      }
+      if ((_routeTracker?.pointCount ?? 0) > 0) return;
+      try {
+        await onRouteMute(NotificationEvent(
+          dedupeKey: '${w.workoutId}:route_mute:$resumedAtMs',
+          category: NotifCategory.reminders,
+          priority: NotifPriority.normal,
+          title: 'Aufnahme unterbrochen',
+          body: 'Android hat Takt unterwegs beendet. Tipp hier, dann zeichnet '
+              'Takt deinen Weg weiter auf.',
+          date: todayLabel(),
+          route: kRouteWorkoutIdle,
+        ));
+      } catch (e) {
+        _log('[workout] route-mute notice skipped: $e');
+      }
+    });
+  }
+
+  /// Zeigt den Hinweis; ein Test fängt ihn hier ab.
+  Future<Object?> Function(NotificationEvent e) onRouteMute =
+      NotificationCenter.instance.emit;
 
   /// The stop in progress, handed to every caller that arrives before it
   /// settles. A stop can be started from the Live Activity on resume, the live

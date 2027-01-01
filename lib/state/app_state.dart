@@ -6106,6 +6106,10 @@ class AppState extends ChangeNotifier {
 
   Future<void> retryRouteTracking() => _workoutController.retryRouteTracking();
 
+  /// TAKT (Feature 25): Aufnahme nach der Rückkehr in die App wieder scharf.
+  Future<void> resumeRouteTracking() =>
+      _workoutController.resumeRouteTracking();
+
   Future<void> maybeFinishFromLiveActivity() async {
     await _workoutController.maybeFinishFromLiveActivity();
     if (activeWorkout == null) {

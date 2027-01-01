@@ -8,6 +8,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_analytics/onehz.dart' as ana;
 import 'package:openstrap_edge/data/db.dart';
@@ -549,6 +550,66 @@ void main() {
       expect(r.trace, isEmpty);
       r.hostDisposed = false;
       await r.c.stopWorkout();
+    });
+  });
+
+  // TAKT (Feature 25): Android hat die App unterwegs beendet und im Hintergrund
+  // neu gestartet.
+  group('Randfall beendet: Hinweis zum Weitermachen', () {
+    Future<(_Rig, List<String>)> resumed(AppLifecycleState life,
+        {String type = 'skiing'}) async {
+      TestWidgetsFlutterBinding.instance.handleAppLifecycleStateChanged(life);
+      await LocalDb.putSession({
+        'id': 'mute',
+        'start_ts': nowMs() ~/ 1000 - 600,
+        'type': type,
+        'status': 'live',
+        'source': 'manual',
+        'created_at': nowMs() - 600000,
+      });
+      final told = <String>[];
+      final r = _Rig();
+      r.c.muteRouteAfter = const Duration(milliseconds: 400);
+      r.c.onRouteMute = (e) async => told.add(e.title);
+      await r.c.reconcileOrphanedLiveWorkout();
+      return (r, told);
+    }
+
+    Future<void> done(_Rig r) async {
+      await r.c.stopWorkout();
+      await settleMs(200);
+      r.c.dispose();
+      TestWidgetsFlutterBinding.instance
+          .handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    }
+
+    test('im Hintergrund ohne neuen Punkt kommt genau ein Hinweis', () async {
+      final (r, told) = await resumed(AppLifecycleState.paused);
+      await settleMs(700);
+      expect(told, ['Aufnahme unterbrochen']);
+      await done(r);
+    });
+
+    test('kommen Punkte an, kommt kein Hinweis', () async {
+      final (r, told) = await resumed(AppLifecycleState.paused);
+      await until(() => spies.geoListening);
+      spies.emitFix(47.3, 13.4);
+      await settleMs(700);
+      expect(told, isEmpty);
+      await done(r);
+    });
+
+    test('ist die App vorn oder braucht das Training keinen Weg, kommt keiner',
+        () async {
+      for (final (life, type) in [
+        (AppLifecycleState.resumed, 'skiing'),
+        (AppLifecycleState.paused, 'strength'),
+      ]) {
+        final (r, told) = await resumed(life, type: type);
+        await settleMs(700);
+        expect(told, isEmpty);
+        await done(r);
+      }
     });
   });
 }

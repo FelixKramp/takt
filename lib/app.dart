@@ -109,6 +109,8 @@ class _OpenStrapAppState extends State<OpenStrapApp> with WidgetsBindingObserver
       // currently unreadable.
       unawaited(context.read<CoachConfig>().refreshKeyOnResume());
       app.maybeFinishFromLiveActivity();
+      // TAKT (Feature 25): eine laufende Weg-Aufnahme wieder scharf stellen.
+      unawaited(app.resumeRouteTracking());
       unawaited(app.maybeStopBreathingFromLiveActivity());
       app.refreshAppStatus(); // re-check OTA + admin banner on every foreground
       app.runCadenceChecks(); // evening wind-down / weekly recap nudges (best-effort)

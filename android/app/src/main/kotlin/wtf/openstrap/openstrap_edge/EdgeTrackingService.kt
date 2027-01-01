@@ -96,12 +96,14 @@ class EdgeTrackingService : Service() {
             // the process ~10 s later (ForegroundServiceDidNotStartInTimeException),
             // and the watchdog / CDM / boot paths would repeat that every time.
             // So refuse here, before the deadline exists.
-            val allowed = connectedDeviceTypeAllowed(Build.VERSION.SDK_INT) { perm ->
-                ContextCompat.checkSelfPermission(context, perm) ==
-                    PackageManager.PERMISSION_GRANTED
-            }
-            if (!allowed) {
-                Log.w(TAG, "not starting: no Bluetooth permission for the connectedDevice FGS type")
+            // TAKT (Feature 25): a live route may run on the location type alone.
+            val types = typesFor(context, location ?: locationSessionActive)
+            if (types == null) {
+                Log.w(TAG, "not starting: no permission for any FGS type")
+                // The route just ended and nothing else may hold the service.
+                if (running) {
+                    context.stopService(Intent(context, EdgeTrackingService::class.java))
+                }
                 return
             }
             val intent = Intent(context, EdgeTrackingService::class.java)
@@ -137,6 +139,36 @@ class EdgeTrackingService : Service() {
             isGranted(Manifest.permission.BLUETOOTH_CONNECT) ||
             isGranted(Manifest.permission.BLUETOOTH_SCAN)
 
+        /**
+         * TAKT (Feature 25): the service types this start may claim, or null
+         * when it may claim none. Recording a route needs no band: without the
+         * Bluetooth permission the service runs as a plain location service,
+         * where it used to refuse, so the phone stopped the GPS once locked.
+         */
+        internal fun serviceTypes(
+            sdkInt: Int,
+            withLocation: Boolean,
+            isGranted: (String) -> Boolean,
+        ): Int? {
+            var t = 0
+            if (connectedDeviceTypeAllowed(sdkInt, isGranted)) {
+                t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
+            }
+            if (withLocation &&
+                (isGranted(Manifest.permission.ACCESS_FINE_LOCATION) ||
+                    isGranted(Manifest.permission.ACCESS_COARSE_LOCATION))
+            ) {
+                t = t or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+            }
+            return if (t == 0) null else t
+        }
+
+        private fun typesFor(context: Context, withLocation: Boolean): Int? =
+            serviceTypes(Build.VERSION.SDK_INT, withLocation) { perm ->
+                ContextCompat.checkSelfPermission(context, perm) ==
+                    PackageManager.PERMISSION_GRANTED
+            }
+
         internal fun startGuarded(
             start: () -> Unit,
             onRefused: (Exception) -> Unit,
@@ -167,7 +199,6 @@ class EdgeTrackingService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        val notif = buildNotification()
         // Tri-state (see [locationSessionActive]): only an intent that actually
         // carries the extra may change the mode. A bare start() from CDM /
         // KeepAliveWorker / boot inherits the live session's type instead of
@@ -179,16 +210,15 @@ class EdgeTrackingService : Service() {
         } else {
             locationSessionActive
         }
+        val notif = buildNotification(withLocation)
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
-                if (withLocation) {
-                    // Route workout live: also claim the location FGS type so GPS
-                    // fixes keep flowing while the screen is off. The manifest
-                    // declares connectedDevice|location and the run starts in the
-                    // foreground with while-in-use permission granted.
-                    type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-                }
+                // Route workout live: also claim the location FGS type so GPS
+                // fixes keep flowing while the screen is off. The manifest
+                // declares connectedDevice|location and the run starts in the
+                // foreground with while-in-use permission granted.
+                val type = typesFor(this, withLocation)
+                    ?: ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE
                 try {
                     startForeground(NOTIF_ID, notif, type)
                     inForeground = true
@@ -198,7 +228,11 @@ class EdgeTrackingService : Service() {
                         // FGS-while-in-use restrictions) — fall back to the plain
                         // connectedDevice keep-alive rather than losing the BLE link.
                         Log.w(TAG, "startForeground with location failed, retrying without: $e")
-                        startForeground(NOTIF_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+                        startForeground(
+                            NOTIF_ID,
+                            buildNotification(false),
+                            ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                        )
                         inForeground = true
                     } else {
                         throw e
@@ -261,11 +295,18 @@ class EdgeTrackingService : Service() {
         }
     }
 
-    private fun buildNotification(): Notification {
+    private fun buildNotification(route: Boolean): Notification {
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setContentTitle("Takt")
-            .setContentText("Keeping your strap in sync")
-            .setSmallIcon(android.R.drawable.stat_sys_data_bluetooth)
+            // TAKT (Feature 25): say so while the phone's location is in use.
+            .setContentText(
+                if (route) getString(R.string.takt_route_recording)
+                else "Keeping your strap in sync",
+            )
+            .setSmallIcon(
+                if (route) android.R.drawable.ic_menu_mylocation
+                else android.R.drawable.stat_sys_data_bluetooth,
+            )
             .setOngoing(true)
             .setSilent(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

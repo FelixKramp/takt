@@ -234,7 +234,8 @@ void main() {
     final duringRun = ctrl.listenable.value;
     expect(duringRun.hasGpsFix, isTrue);
     expect(duringRun.phase, SkiSegmentKind.downhill);
-    expect(duringRun.maxSpeedMps, closeTo(18.0, 0.5));
+    expect(duringRun.maxSpeedMps,
+        closeTo(18.0 * math.sqrt(1 + 1 / 9), 0.3)); // am Hang (Feature 25)
     expect(duringRun.verticalDropM, greaterThan(50));
     expect(duringRun.runCount, 1);
     expect(duringRun.sensorsActive, isTrue);

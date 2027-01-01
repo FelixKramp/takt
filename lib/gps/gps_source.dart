@@ -58,6 +58,18 @@ class GpsSource {
     }
   }
 
+  /// TAKT (Feature 25): wie [ensurePermission], fragt aber nie nach.
+  static Future<bool> isGranted() async {
+    try {
+      if (!await Geolocator.isLocationServiceEnabled()) return false;
+      final p = await Geolocator.checkPermission();
+      return p == LocationPermission.always ||
+          p == LocationPermission.whileInUse;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Open the screen that can actually fix [issue]: the app's permission page
   /// for denied/deniedForever, the system location toggle for serviceOff.
   static Future<void> openSettingsFor(GpsPermissionStatus issue) async {
