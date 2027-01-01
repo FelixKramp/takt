@@ -168,7 +168,11 @@ SkiAnalysis? analyzeSkiSession({
   double? avgDownhillSpeed;
   if (runs.isNotEmpty) {
     // Die schnellste Abfahrt, nicht das Maximum über ihre Grenzen hinweg.
-    maxSpeed = runs.map((r) => r.maxSpeedMps ?? 0).reduce(math.max);
+    final tops = [
+      for (final r in runs)
+        if (r.maxSpeedMps != null) r.maxSpeedMps!,
+    ];
+    if (tops.isNotEmpty) maxSpeed = tops.reduce(math.max);
     if (downhillSec > 0 && downhillDist > 0) {
       avgDownhillSpeed = downhillDist / downhillSec;
     }

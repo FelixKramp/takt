@@ -92,6 +92,7 @@ void main() {
     late Directory temp;
     late String db;
     Object? armed, setAnswer;
+    final taps = <String>[];
     var permission = 3; // immer
     var notifications = true;
 
@@ -125,6 +126,7 @@ void main() {
         return switch (c.method) {
           'armed' => armed,
           'set' => setAnswer,
+          'takeTap' => taps.isEmpty ? null : taps.removeAt(0),
           _ => null,
         };
       });
@@ -196,12 +198,26 @@ void main() {
       expect(names(), contains('set'));
     });
 
+    test('B1: der Tipp auf die Nachricht bleibt, bis ihn jemand einlöst, und '
+        'zählt dann einmal', () async {
+      expect(await SkiRemind.tapped(), isNull);
+      expect(SkiRemind.claimTap(), isFalse);
+      taps.add('start');
+      // Beim Hochfahren baut sich der Startbildschirm neu auf: Der erste
+      // fragt, verschwindet, und der zweite muss ihn noch sehen.
+      expect(await SkiRemind.tapped(), 'start');
+      expect(await SkiRemind.tapped(), 'start');
+      expect(SkiRemind.claimTap(), isTrue);
+      expect(SkiRemind.claimTap(), isFalse);
+      expect(await SkiRemind.tapped(), isNull);
+    });
+
     test('B1: ohne „Immer", ohne Nachrichten oder bei Absage sagt Takt, woran '
         'es hängt', () async {
       await BookletStore.install(_resort([_lift('a', 0, 0)]));
       permission = 2; // nur während der Nutzung
       expect(await SkiRemind.turnOn(), RemindIssue.permission);
-      expect(names(), isNot(contains('set')));
+      expect(names(), ['askAlways']);
 
       permission = 3;
       notifications = false;

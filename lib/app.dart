@@ -550,12 +550,16 @@ class _ShellState extends State<_Shell> with WidgetsBindingObserver {
 
   /// TAKT (Feature 25, B1): Die Erinnerung im Skigebiet wurde angetippt.
   Future<void> _skiReminder() async {
-    final tap = await SkiRemind.takeTap();
+    final tap = await SkiRemind.tapped();
     final app = _app;
+    if (tap == null || app == null) return;
     // Läuft schon etwas, führt die Leiste unten dorthin.
-    if (tap == null || app == null || app.activeWorkout != null) return;
-    final setup = await taktSkiSetup(app, start: tap == 'start');
-    if (!mounted) return;
+    final setup = app.activeWorkout != null
+        ? null
+        : await taktSkiSetup(app, start: tap == 'start');
+    // Erst jetzt einlösen: Beim Hochfahren baut sich diese Hülle neu auf, und
+    // dann ist die nächste dran.
+    if (!mounted || !SkiRemind.claimTap() || setup == null) return;
     unawaited(Navigator.of(context).push(MaterialPageRoute<void>(
         builder: (_) => TaktLook(child: setup))));
   }

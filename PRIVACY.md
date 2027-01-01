@@ -1,4 +1,4 @@
-> Dieses Dokument stammt aus OpenStrap Edge. Für Takt gilt zusätzlich: Takt sendet keine Absturzberichte und keine Tickets. Von sich aus fragt Takt nur einmal am Tag bei GitHub nach Updates, ohne Gesundheitsdaten. Das Pisten-Sammelheft lädt Skigebiete von OpenStreetMap-Servern, aber nur, wenn du dort suchst, lädst oder aktualisierst. Übertragen werden Suchbegriff, auf etwa 1 km gerundeter Suchort oder Gebietskennung (dazu wie bei jeder Abfrage deine IP-Adresse), nie deine GPS-Strecken. Für „Mein Standort“ liest Takt dabei einmal grob deine Position. Tippst du bei einem Skigebiet in Österreich auf „Karte laden“, holt Takt einmal das Kartenbild dieses Gebiets von basemap.at (Server der Stadt Wien). Der Anbieter sieht deine IP-Adresse und welches Skigebiet es ist, nie deinen Standort oder deine Strecken. Danach liegt die Karte auf dem Handy, beim Ansehen geht nichts mehr raus. „Alle Daten löschen“ entfernt sie. Sicherheitsprobleme bitte als Issue in FelixKramp/takt melden.
+> Dieses Dokument stammt aus OpenStrap Edge. Für Takt gilt zusätzlich: Takt sendet keine Absturzberichte und keine Tickets. Von sich aus fragt Takt nur einmal am Tag bei GitHub nach Updates, ohne Gesundheitsdaten. Das Pisten-Sammelheft lädt Skigebiete von OpenStreetMap-Servern, aber nur, wenn du dort suchst, lädst oder aktualisierst. Übertragen werden Suchbegriff, auf etwa 1 km gerundeter Suchort oder Gebietskennung (dazu wie bei jeder Abfrage deine IP-Adresse), nie deine GPS-Strecken. Für „Mein Standort“ liest Takt dabei einmal grob deine Position. Tippst du bei einem Skigebiet in Österreich auf „Karte laden“, holt Takt einmal das Kartenbild dieses Gebiets von basemap.at (Server der Stadt Wien). Der Anbieter sieht deine IP-Adresse und welches Skigebiet es ist, nie deinen Standort oder deine Strecken. Danach liegt die Karte auf dem Handy, beim Ansehen geht nichts mehr raus. „Alle Daten löschen“ entfernt sie. Nach dem Standort „Immer zulassen“ fragt Takt nur, wenn du im Sammelheft „Im Skigebiet erinnern“ einschaltest (ab Werk aus). Dann bekommen die Google-Play-Dienste auf deinem Handy die Orte der Talstationen deiner geladenen Skigebiete und melden Takt, wenn du dort ein paar Minuten bleibst. Takt liest, speichert und verschickt deinen Standort dabei nicht. Eine GPX-Datei, die du als Skitag einliest, bleibt auf dem Handy. Sicherheitsprobleme bitte als Issue in FelixKramp/takt melden.
 
 # Privacy Policy — Edge / OpenStrap
 
@@ -129,7 +129,12 @@ so to be specific about it:
 - **Only during a workout.** Location is read only while a run, ride or walk is
   actively recording. It stops the moment you finish. The App never reads your
   location in the background at any other time.
-- **We never ask for "always" access.** The App requests *while-in-use*
+- **"Always" access is only for the ski reminder.** It is off until you turn on
+  "Remind me at the ski area" in the piste booklet. Your phone's Google Play
+  services then watch the lift stations of the ski areas you loaded and tell the
+  App when you stay at one. The App does not read, store or send your location
+  for it.
+- **Recording never needs "always" access.** The App requests *while-in-use*
   location only. Recording does continue while your screen is locked or you
   switch apps — otherwise a workout would stop being recorded the moment you
   put your phone in your pocket — but that is scoped to the active workout, not

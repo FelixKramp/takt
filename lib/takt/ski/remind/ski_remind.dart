@@ -43,14 +43,13 @@ abstract final class SkiRemind {
     try {
       await (debugNotifications ?? NotificationService.instance.ensurePermission)();
       // Android fragt in zwei Schritten: erst „bei Nutzung", dann „immer".
-      for (var i = 0; i < 2; i++) {
-        final p = await Geolocator.checkPermission();
-        if (p == LocationPermission.always ||
-            p == LocationPermission.deniedForever) {
-          break;
-        }
-        if (await Geolocator.requestPermission() == p) break;
+      // Beides auf einmal lehnt es ohne Nachfrage ab, deshalb der zweite
+      // Schritt von Hand. Die Antwort sieht [sync], sobald Takt wieder vorn ist.
+      var p = await Geolocator.checkPermission();
+      if (p == LocationPermission.denied) {
+        p = await Geolocator.requestPermission();
       }
+      if (p == LocationPermission.whileInUse) await _call<void>('askAlways');
     } catch (_) {
       // Was fehlt, sagt [sync].
     }
@@ -118,7 +117,17 @@ abstract final class SkiRemind {
   /// Heute wird schon aufgezeichnet: keine Erinnerung mehr.
   static Future<void> recorded() => _call<void>('done');
 
+  static String? _tap;
+
   /// Was in der Nachricht angetippt wurde: `start` (Knopf), `open` (Text)
-  /// oder nichts. Zählt genau einmal.
-  static Future<String?> takeTap() => _call<String>('takeTap');
+  /// oder nichts. Bleibt stehen, bis es jemand einlöst.
+  static Future<String?> tapped() async =>
+      _tap = await _call<String>('takeTap') ?? _tap;
+
+  /// Löst den Tipp ein, genau einmal.
+  static bool claimTap() {
+    final had = _tap != null;
+    _tap = null;
+    return had;
+  }
 }

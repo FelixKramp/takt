@@ -9,6 +9,7 @@ package wtf.openstrap.openstrap_edge
 // wird nur, welche Station es war. Der Ort selbst wird weder gelesen noch
 // gespeichert.
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.content.SharedPreferences
 import android.os.Build
 import android.provider.Settings
 import android.util.Log
+import androidx.core.app.ActivityCompat
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.android.gms.location.Geofence
@@ -74,12 +76,26 @@ object TaktSkiFence {
                     NotificationManagerCompat.from(app).cancel(NOTIFICATION_ID)
                     result.success(null)
                 }
+                "askAlways" -> {
+                    askAlways()
+                    result.success(null)
+                }
                 "takeTap" -> {
                     result.success(tap)
                     tap = null
                 }
                 else -> result.notImplemented()
             }
+        }
+    }
+
+    /** Öffnet Androids Seite „Immer zulassen". Geht nur, solange Takt offen ist. */
+    private fun askAlways() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        CompanionBridge.currentActivity?.let {
+            ActivityCompat.requestPermissions(
+                it, arrayOf(Manifest.permission.ACCESS_BACKGROUND_LOCATION), 4727
+            )
         }
     }
 

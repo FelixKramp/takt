@@ -66,6 +66,27 @@ void main() {
         closeTo(60.3, 1));
   });
 
+  test('A1: ohne Tempo in einer von Hand gesetzten Abfahrt kein 0 km/h', () {
+    final pts = [
+      for (var i = 0; i < 6; i++)
+        RoutePoint(
+            seq: i,
+            tsMs: 1798790400000 + i * 20000,
+            lat: 47.3,
+            lng: 13.4,
+            alt: 2000 - i * 1.0),
+    ];
+    final a = analyzeSkiSession(
+      points: pts,
+      telemetry: SkiTelemetryData(edits: [
+        SkiEdit(pts.first.tsMs, pts.last.tsMs, SkiSegmentKind.downhill),
+      ]),
+    )!;
+    expect(a.runs, isNotEmpty);
+    expect(a.runs.single.maxSpeedMps, isNull);
+    expect(a.maxSpeedMps, isNull);
+  });
+
   test('A2: bei 45 % Gefälle sind Tempo und Länge rund 10 % höher', () {
     final day = Day()..ride(List.filled(120, 36.0), grade: .45);
     final a = analyzeSkiSession(points: day.pts)!;
