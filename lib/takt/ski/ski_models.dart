@@ -15,6 +15,10 @@ const double kSkiMaxPlausibleSpeedMps = 45.0;
 bool isSkiSport(String? type) =>
     type != null && kSkiSportTypeKeys.contains(type.trim().toLowerCase());
 
+/// Herkunft einer Session aus einer GPX-Datei (Feature 25, A6), dahinter steht
+/// die App, die sie geschrieben hat: `gpx:Slopes`.
+const String kGpxSource = 'gpx:';
+
 enum SkiSegmentKind { downhill, lift, pause }
 
 enum SkiAltitudeSource { barometer, gps, none }

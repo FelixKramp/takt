@@ -10,82 +10,14 @@ import 'package:openstrap_edge/takt/ski/ski_controller.dart';
 import 'package:openstrap_edge/takt/ski/ski_imu.dart';
 import 'package:openstrap_edge/takt/ski/ski_models.dart';
 
-const _t0 = 1798790400000;
-const _mPerDeg = 111195.0;
-
-/// Baut einen Skitag Schritt für Schritt. Nach Süden ist vorwärts.
-class Day {
-  Day({this.stepMs = 1000});
-  final int stepMs;
-  final pts = <RoutePoint>[];
-  double lat = 47.3, lng = 13.4, alt = 2000;
-  int ts = _t0;
-
-  void _add(double v, {double? alt, double? speed}) => pts.add(RoutePoint(
-      seq: pts.length,
-      tsMs: ts,
-      lat: lat,
-      lng: lng,
-      alt: alt ?? this.alt,
-      accuracy: 4,
-      speed: speed ?? v));
-
-  /// [kmh] je Sekunde, [grade] = Höhe je waagerechtem Meter (bergab positiv).
-  /// [weave] schwingt quer, wie ein Skifahrer.
-  void ride(List<double> kmh, {double grade = .25, double weave = 0}) {
-    final dt = stepMs / 1000;
-    for (var i = 0; i < kmh.length; i++) {
-      final m = kmh[i] / 3.6 * dt;
-      final side = weave * math.sin(i * dt * 2 * math.pi / 8);
-      ts += stepMs;
-      lat -= m * math.sqrt(1 - side * side) / _mPerDeg;
-      lng += m * side / (_mPerDeg * math.cos(lat * math.pi / 180));
-      alt -= m * grade;
-      _add(kmh[i] / 3.6);
-    }
-  }
-
-  void run(double sec, {double kmh = 36, double grade = .25}) => ride([
-        for (var i = 0; i < sec * 1000 / stepMs; i++)
-          kmh * (1 + .25 * math.sin(i / 5))
-      ], grade: grade, weave: .5);
-
-  void lift(double sec, {double grade = .35}) {
-    final dt = stepMs / 1000;
-    for (var i = 0; i < sec / dt; i++) {
-      ts += stepMs;
-      lat += 5 * dt / _mPerDeg;
-      alt += 5 * dt * grade;
-      _add(5);
-    }
-  }
-
-  /// Steht: kein neuer Punkt, bis es weitergeht.
-  void stand(int sec) => ts += sec * 1000;
-
-  /// Kein GPS: am Ende steht man [m] weiter und [up] höher.
-  void blind(int sec, double m, {double up = 0}) {
-    ts += sec * 1000;
-    lat -= m / _mPerDeg;
-    alt += up;
-    _add(0);
-  }
-}
+import 'support/ski_day.dart';
 
 double _kmh(double? mps) => mps! * 3.6;
-
-List<double> _dash(double base, double top, int hold) => [
-      for (var i = 0; i < 60; i++) base,
-      for (var i = 1; i < 5; i++) base + (top - base) * i / 5,
-      for (var i = 0; i < hold; i++) top,
-      for (var i = 4; i > 0; i--) base + (top - base) * i / 5,
-      for (var i = 0; i < 60; i++) base,
-    ];
 
 void main() {
   test('A1: kurzer Schuss auf 70 km/h kommt durch Aufnahme und Auswertung an',
       () async {
-    final day = Day()..ride(_dash(45, 70, 4), grade: .1);
+    final day = Day()..ride(dash(45, 70, 4), grade: .1);
     final stored = <RoutePoint>[];
     final gps = StreamController<GpsSample>();
     final t = RouteTracker(
@@ -217,9 +149,9 @@ void main() {
         final v = 12.0 + rnd.nextDouble() - .5;
         day
           ..ts += 1000
-          ..lat -= v / _mPerDeg
+          ..lat -= v / metersPerDegree
           ..alt += i < 100 ? -1.2 : 1.0;
-        day._add(v);
+        day.add(v);
       }
       day
         ..stand(40)
@@ -319,6 +251,30 @@ void main() {
     });
   });
 
+  test('A7: springende Höhe in der Bergstation ist kein weiterer Lift', () {
+    final day = Day()
+      ..lift(240)
+      ..stand(40);
+    // Im Gebäude: kaum Weg, aber die GPS-Höhe läuft 100 m hoch und zurück.
+    for (final (sec, m, up, v) in [
+      (11, 76, 1, 6.4), (6, 29, 7, 4.6), (8, 16, 6, 1.9), (7, 15, 8, .9), //
+      (18, 11, 22, 0.0), (54, 28, 56, .6), (10, 11, -20, .3),
+      (11, 11, -5, .6), (14, 16, 0, 0.0), (7, 15, 1, 1.6),
+      (13, 13, -12, .4), (14, 12, -4, .8), (9, 10, -2, .4), (19, 10, -4, .6),
+    ]) {
+      day.ts += sec * 1000;
+      day.lat += m / metersPerDegree;
+      day.alt += up;
+      day.add(v);
+    }
+    day
+      ..stand(20)
+      ..run(120);
+    final a = analyzeSkiSession(points: day.pts)!;
+    expect(a.liftCount, 1);
+    expect(a.runs.length, 1);
+  });
+
   group('live', () {
     TaktSkiController drive(List<RoutePoint> pts) {
       final c = TaktSkiController(
@@ -330,7 +286,7 @@ void main() {
 
     test('A1: die Live-Anzeige zeigt dasselbe Höchsttempo wie die Auswertung',
         () {
-      final day = Day()..ride(_dash(45, 70, 4), grade: .3);
+      final day = Day()..ride(dash(45, 70, 4), grade: .3);
       final c = drive(day.pts);
       final want = analyzeSkiSession(points: day.pts)!.maxSpeedMps;
       expect(_kmh(c.listenable.value.maxSpeedMps), closeTo(_kmh(want), 2));

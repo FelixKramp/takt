@@ -29,6 +29,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../data/day_label.dart';
 import '../data/db.dart';
 import '../data/series_codec.dart';
+import '../takt/ski/ski_models.dart' show kGpxSource;
 import 'health_heart_rate_batch.dart';
 import 'health_sleep_session.dart';
 
@@ -1615,7 +1616,7 @@ class HealthExporter {
     if ((r['private'] as num?)?.toInt() == 1) {
       return null; // skip, not a failure
     }
-    if (r['source'] == kScoredImportSessionSource) {
+    if (isImportedSource(r['source'])) {
       return null; // skip, not a failure
     }
     final st = (r['start_ts'] as num?)?.toInt();
@@ -1667,7 +1668,7 @@ class HealthExporter {
     // exported workout, and deleting it here — only to have _writeOneWorkout
     // refuse to write the replacement — would erase it for nothing.
     if ((session['end_ts_fabricated'] as num?)?.toInt() == 1) return false;
-    if (session['source'] == kScoredImportSessionSource) return false;
+    if (isImportedSource(session['source'])) return false;
     final st = (session['start_ts'] as num?)?.toInt();
     final en = (session['end_ts'] as num?)?.toInt();
     if (st == null || en == null || en <= st) return false;
@@ -1775,6 +1776,12 @@ String? healthWorkoutTitleForType(String? type) {
 /// The import came from the health store and the original is still there, so
 /// writing this one as well would list the same workout twice.
 const String kScoredImportSessionSource = 'scored_import';
+
+/// Recorded by another app, which has its own say about the health store.
+/// TAKT (Feature 25): also a ski day read from a GPX file.
+bool isImportedSource(Object? source) =>
+    source == kScoredImportSessionSource ||
+    (source is String && source.startsWith(kGpxSource));
 
 /// Parameterised by [ios] rather than reading `Platform` directly so a unit
 /// test can exercise BOTH platform branches on a host VM (where `Platform.isIOS`

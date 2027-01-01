@@ -21,32 +21,8 @@ SkiAnalysis? analyzeSkiSession({
 }) {
   if (points.length < 2) return null;
 
-  // 1) Gesamtdistanz mit Ski-Tempo-Limit (45 m/s) und GPS-Lücken.
-  var totalDist = 0.0;
-  final segDists = List<double>.filled(points.length, 0.0);
-  final gaps = List<bool>.filled(points.length, false);
-  for (var i = 1; i < points.length; i++) {
-    final dt = points[i].tsMs - points[i - 1].tsMs;
-    final d = rmath.haversineMeters(
-      points[i - 1].lat,
-      points[i - 1].lng,
-      points[i].lat,
-      points[i].lng,
-    );
-    if (rmath.isImplausibleSegment(d, dt,
-        maxSpeedMps: kSkiMaxPlausibleSpeedMps)) {
-      gaps[i] = d > 15;
-    } else {
-      segDists[i] = d;
-      totalDist += d;
-    }
-  }
-  for (var i = 1; i < points.length; i++) {
-    final dt = points[i].tsMs - points[i - 1].tsMs;
-    if (dt > 10000 && segDists[i] > 60) {
-      gaps[i] = dt > 3 * _usualStepMs(points, segDists, i);
-    }
-  }
+  // 1) Schrittweiten mit Ski-Tempo-Limit (45 m/s) und GPS-Lücken.
+  final (:segDists, :gaps) = _steps(points);
 
   // 2) Höhenreihe auflösen (Barometer bevorzugt, sonst geglättete GPS-Höhe).
   // Lift und Abfahrt trennt die durchgehend geglättete Reihe: Setzt das GPS in
@@ -68,7 +44,7 @@ SkiAnalysis? analyzeSkiSession({
   final lens = [
     for (var i = 0; i < segDists.length; i++) segDists[i] * tilt[i],
   ];
-  totalDist = lens.fold(0, (a, b) => a + b);
+  final totalDist = lens.fold(0.0, (a, b) => a + b);
 
   // 4) Segmentierung: Abfahrt / Lift / Pause.
   final pointKinds = _classifyPoints(points, flow, flat, segDists);
@@ -495,6 +471,45 @@ double? _peak(List<RoutePoint> pts, List<double?> speeds, int start, int end) {
   return p.best;
 }
 
+({List<double> segDists, List<bool> gaps}) _steps(List<RoutePoint> points) {
+  final segDists = List<double>.filled(points.length, 0.0);
+  final gaps = List<bool>.filled(points.length, false);
+  for (var i = 1; i < points.length; i++) {
+    final dt = points[i].tsMs - points[i - 1].tsMs;
+    final d = rmath.haversineMeters(
+      points[i - 1].lat,
+      points[i - 1].lng,
+      points[i].lat,
+      points[i].lng,
+    );
+    if (rmath.isImplausibleSegment(d, dt,
+        maxSpeedMps: kSkiMaxPlausibleSpeedMps)) {
+      gaps[i] = d > 15;
+    } else {
+      segDists[i] = d;
+    }
+  }
+  for (var i = 1; i < points.length; i++) {
+    final dt = points[i].tsMs - points[i - 1].tsMs;
+    if (dt > 10000 && segDists[i] > 60) {
+      gaps[i] = dt > 3 * _usualStepMs(points, segDists, i);
+    }
+  }
+  return (segDists: segDists, gaps: gaps);
+}
+
+/// Hangfaktor je Punkt, genau wie ihn [analyzeSkiSession] auf das Tempo
+/// rechnet. Der Import nimmt ihn aus Dateien heraus, in denen er schon steckt.
+List<double> skiTiltsOf(List<RoutePoint> points) {
+  final (:segDists, :gaps) = _steps(points);
+  final (:raw, :window, source: _) = _resolveAltitudes(points, null);
+  return _tilts(
+      points,
+      raw == null ? null : _smoothAltitudes(raw, window, gaps: gaps),
+      segDists,
+      gaps);
+}
+
 /// Um wie viel länger der Weg am Hang ist als auf der Karte, je Punkt (A2).
 /// Gefälle über rund acht Sekunden, nie über eine GPS-Lücke. Ohne Höhe oder bei
 /// einem Sprung (steiler als jede Piste) bleibt es bei 1.
@@ -717,8 +732,11 @@ List<_RawSeg> _blindLifts(List<RoutePoint> pts, List<double>? alts,
   return out;
 }
 
+/// Steht man in der Bergstation, springt die GPS-Höhe um etliche Meter, ohne
+/// dass man vom Fleck kommt. Ein Lift bringt einen auch weiter.
 bool _isLift(_RawSeg s) =>
-    s.kind == SkiSegmentKind.lift && (s.cable || s.elevDelta >= 25);
+    s.kind == SkiSegmentKind.lift &&
+    (s.cable || s.elevDelta >= 25 && s.dist >= 100);
 
 /// Ab so langer Pause am Stück beginnt eine neue Abfahrt.
 const int _kNewRideMs = 15 * 60000;

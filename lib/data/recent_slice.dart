@@ -131,6 +131,8 @@ const Map<String, (SliceKeep, String?, String)> kSliceTables = {
   'takt_ski_resorts': (SliceKeep.none, null, 'downloaded piste maps'),
   'takt_ski_checkins': (SliceKeep.none, null, 'pistes skied, rebuilt from GPS'),
   'takt_ski_booklet_overrides': (SliceKeep.none, null, 'pistes ticked by hand'),
+  'takt_ski_edits': (SliceKeep.none, null, 'corrections to a ski day'),
+  'takt_ski_day_stats': (SliceKeep.none, null, 'cached ski day totals'),
 };
 
 /// Time columns an unlisted table is sliced on, first match wins.
