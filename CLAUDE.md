@@ -53,6 +53,8 @@ Während des Builds ist die Spec eingefroren: Abweichung → stoppen und Felix f
 | 21 | Ski- & Snowboard-Tracking: Abfahrt/Lift-Erkennung, Tempo, Gefälle, Kurvendynamik | geprüft | `docs/features/21-ski-tracking/` |
 | 22 | Pisten-Sammelheft: Pisten und Lifte je Skigebiet abhaken, Bestzeit pro Piste | geprüft | `docs/features/22-pisten-sammelheft/` |
 | 23 | Echte Karte unter den Pisten (offline) und Abfahrts-Seite mit Verlauf und Abspielen | geprüft | `docs/features/23-pistenkarte-abfahrt/` |
+| 24 | Ernährung: Kalorien und Nährwerte, Zielgewicht, Waage, Essen per Foto schätzen (drei Etappen) | architektur | `docs/features/24-ernaehrung/` |
+| 25 | Ski genauer: echtes Höchsttempo, Skitag ohne Band sichtbar, Slopes-Tage importieren | geprüft | `docs/features/25-ski-genauer/` |
 
 ## Konventionen
 - Neuer Code liegt unter `lib/takt/`, Upstream-Dateien nur punktuell ändern, damit `git merge upstream/main` sauber bleibt.

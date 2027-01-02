@@ -1,6 +1,6 @@
 # Plan: Feature 25
 
-Fortschritt: 21/22 Aufgaben
+Fortschritt: 22/22 Aufgaben
 
 | Anforderung | Aufgaben |
 |---|---|
@@ -36,4 +36,4 @@ Fortschritt: 21/22 Aufgaben
 - [x] 25-19 Befund N1 beheben: ungehaltene Tempos bei `maxSpeedMps == null` und Absturz in `TaktRunScreen` (A1) — `ski_run_track_test.dart`, `ski_run_ui_test.dart`
 - [x] 25-20 Befund M3-Rest beheben: `_recentGpsAlts` / `altNow` nach GPS-Lücke zurücksetzen (Randfall „App beendet“) — `ski_genauer_test.dart`
 - [x] 25-21 Befund N2 (+ N3, N4, N5) beheben: unberührte Teile von Auto-Legs im Sammelheft erhalten (B2, A6) — `ski_edit_test.dart`
-- [ ] 25-22 Dritte unabhängige Prüfung, Version, STAND, Release-Build
+- [x] 25-22 Dritte unabhängige Prüfung (`pruefung.md`, **BESTANDEN**), Version `0.5.1+64`, STAND, Release-Build
