@@ -412,5 +412,63 @@ void main() {
       expect(_kmh(c.listenable.value.maxSpeedMps), lessThan(30));
       c.dispose();
     });
+
+    test('Randfall beendet: nach GPS-Lücke erfindet die Höhenglättung keine '
+        'Höhenmeter und keine Phantom-Abfahrt', () {
+      // M3-Rest: 60 s Abfahrt (2000 → 1880 m), dann 10 min Lücke, 1500 m
+      // weiter auf konstanter flacher Höhe (50 m bzw. 150 m tiefer) und alt=null.
+      for (final dropAcrossGap in [50.0, 150.0]) {
+        final day = Day()..ride(List.filled(60, 36.0), grade: .2);
+        final c = TaktSkiController(
+            sensorStreamFactory: () => const Stream<SkiImuFrame>.empty())
+          ..start()
+          ..replay(day.pts);
+        final before = c.listenable.value;
+        expect(before.runCount, 1);
+
+        final last = day.pts.last;
+        final flatAlt = last.alt! - dropAcrossGap;
+        final resumeTs = last.tsMs + 600000;
+        final resumeLat = last.lat - 1500 / metersPerDegree;
+        for (var i = 0; i < 6; i++) {
+          c.onRoutePoint(RoutePoint(
+            seq: day.pts.length + i,
+            tsMs: resumeTs + i * 1000,
+            lat: resumeLat - i * 8 / metersPerDegree,
+            lng: last.lng,
+            alt: flatAlt,
+            accuracy: 5,
+            speed: 8.0,
+          ));
+        }
+        final after = c.listenable.value;
+        expect(after.verticalDropM, closeTo(before.verticalDropM, 0.5),
+            reason: 'dropAcrossGap=$dropAcrossGap');
+        expect(after.runCount, 1, reason: 'dropAcrossGap=$dropAcrossGap');
+        expect(after.downhillDistanceM - before.downhillDistanceM, lessThan(80),
+            reason: 'dropAcrossGap=$dropAcrossGap');
+        c.dispose();
+      }
+
+      // Auch wenn nach der Lücke alt == null kommt, darf nicht die alte Höhe
+      // von vor der Lücke stehen bleiben.
+      final day = Day()..ride(List.filled(60, 36.0), grade: .2);
+      final c = TaktSkiController(
+          sensorStreamFactory: () => const Stream<SkiImuFrame>.empty())
+        ..start()
+        ..replay(day.pts);
+      final last = day.pts.last;
+      c.onRoutePoint(RoutePoint(
+        seq: day.pts.length,
+        tsMs: last.tsMs + 600000,
+        lat: last.lat - 1500 / metersPerDegree,
+        lng: last.lng,
+        alt: null,
+        accuracy: 5,
+        speed: 8.0,
+      ));
+      expect(c.listenable.value.currentAltM, isNull);
+      c.dispose();
+    });
   });
 }

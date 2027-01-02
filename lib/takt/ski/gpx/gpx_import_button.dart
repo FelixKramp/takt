@@ -50,8 +50,21 @@ class SkiImportButton extends StatefulWidget {
 }
 
 class _SkiImportButtonState extends State<SkiImportButton> {
-  bool _busy = false;
+  bool _busy = false, _showedSnack = false;
   GpxProblem? _problem;
+  ScaffoldMessengerState? _messenger;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  @override
+  void dispose() {
+    if (_showedSnack) _messenger?.hideCurrentSnackBar();
+    super.dispose();
+  }
 
   Future<void> _run() async {
     if (_busy) return;
@@ -60,20 +73,23 @@ class _SkiImportButtonState extends State<SkiImportButton> {
       _problem = null;
     });
     final t = SkiDayText.of(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    void say(String text, String id) => messenger
-      ?..clearSnackBars()
-      ..showSnackBar(SnackBar(
-        persist: false,
-        duration: const Duration(seconds: 4),
-        content: Text(text),
-        action: SnackBarAction(
-          label: t.view,
-          onPressed: () {
-            if (mounted) unawaited(widget.backend.open(context, id));
-          },
-        ),
-      ));
+    final messenger = _messenger ?? ScaffoldMessenger.maybeOf(context);
+    void say(String text, String id) {
+      _showedSnack = true;
+      messenger
+        ?..clearSnackBars()
+        ..showSnackBar(SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: Text(text),
+          action: SnackBarAction(
+            label: t.view,
+            onPressed: () {
+              if (mounted) unawaited(widget.backend.open(context, id));
+            },
+          ),
+        ));
+    }
     try {
       final path = await widget.backend.pick();
       if (path == null) return;

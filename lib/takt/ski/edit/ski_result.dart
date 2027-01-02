@@ -26,7 +26,7 @@ import 'ski_edits.dart';
   )!;
   final start = DateTime.fromMillisecondsSinceEpoch(span.startMs);
   final end = kept.points.last.tsMs == route.points.last.tsMs
-      ? r.start.add(r.duration)
+      ? DateTime.fromMillisecondsSinceEpoch(origEndMs)
       : DateTime.fromMillisecondsSinceEpoch(kept.points.last.tsMs);
 
   final from = r.hrFrom ?? r.start;

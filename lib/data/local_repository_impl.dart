@@ -1917,6 +1917,10 @@ class LocalRepositoryImpl extends LocalRepository {
     final respLine = (series?['resp_day'] as List?) ?? const [];
     final tempLine = (series?['skin_temp_day'] as List?) ?? const [];
 
+    final timelineSessions = [for (final r in sess) _workoutOf(r)];
+    // TAKT (Feature 25, B2): gekürzte Skitage tragen ihre neue Dauer.
+    await applyEditedSkiDurations(timelineSessions);
+
     return {
       'hr': hrCurve,
       'hrv': hrvLine,
@@ -1939,7 +1943,7 @@ class LocalRepositoryImpl extends LocalRepository {
       },
       'sleep': sleep,
       'naps': naps,
-      'sessions': [for (final r in sess) _workoutOf(r)],
+      'sessions': timelineSessions,
       'events': events,
     };
   }

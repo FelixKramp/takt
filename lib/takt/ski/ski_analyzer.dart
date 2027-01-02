@@ -206,11 +206,17 @@ SkiAnalysis? analyzeSkiSession({
   // 8) Profilreihe für die interaktive Grafik
   final pulse = _pulseAt(points, hr);
   // Kein Punkt zeigt mehr als das Höchsttempo seiner Abfahrt. Knapp darüber ist
-  // es dieselbe Spitze, weit darüber ein GPS-Sprung.
+  // es dieselbe Spitze, weit darüber ein GPS-Sprung. Gibt es für eine Abfahrt
+  // gar kein gehaltenes Tempo (`top == null`), zählen ungehaltene Einzelwerte
+  // dort ebenfalls nicht (N1).
   double? shown(int i) {
     final v = speeds[i], run = pointRunIndex[i];
     final top = run == null ? maxSpeed : runs[run - 1].maxSpeedMps;
-    if (v == null || top == null || v <= top) return v;
+    if (v == null) return null;
+    if (top == null) {
+      return run != null || alts == null ? null : v;
+    }
+    if (v <= top) return v;
     return v <= top * 1.15 ? top : null;
   }
 

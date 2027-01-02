@@ -42,10 +42,11 @@ class RunTrack {
     }
 
     // Was der Analyzer als Ausreißer aussortiert hat, taucht nirgends auf.
+    // Gibt es kein gehaltenes Höchsttempo, gibt es auch keine schnellste Stelle.
     final top = run.maxSpeedMps;
     final speed = <double?>[
       for (final p in s)
-        p.speedMps == null || (top != null && p.speedMps! > top)
+        top == null || p.speedMps == null || p.speedMps! > top
             ? null
             : p.speedMps,
     ];
@@ -57,9 +58,11 @@ class RunTrack {
     final halt = _longestHalt(pts, dtMs, gap);
     if (halt != null) speed[halt.index] = 0;
     int? fastest;
-    for (var i = 0; i < n; i++) {
-      final v = speed[i] ?? 0;
-      if (v > (fastest == null ? 0 : speed[fastest]!)) fastest = i;
+    if (top != null) {
+      for (var i = 0; i < n; i++) {
+        final v = speed[i] ?? 0;
+        if (v > (fastest == null ? 0 : speed[fastest]!)) fastest = i;
+      }
     }
 
     final slope = List<double?>.filled(n, null);

@@ -410,7 +410,8 @@ class _TaktRunScreenState extends State<TaktRunScreen>
     final t = _track;
     final rows = [
       if (t.fastest case final i?)
-        ('fastest', x.fastest, x.t.speed(t.run.maxSpeedMps!), i),
+        if (t.run.maxSpeedMps case final top?)
+          ('fastest', x.fastest, x.t.speed(top), i),
       if (t.steepest case final i?)
         ('steepest', x.steepest, '${t.slopeDeg[i]!.round()}°', i),
       if (t.halt case final h?)

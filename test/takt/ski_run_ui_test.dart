@@ -550,6 +550,31 @@ void main() {
     expect(find.textContaining('kein GPS'), findsNothing);
   });
 
+  testWidgets('A1: Abfahrts-Seite stürzt ohne gehaltenes Höchsttempo nicht ab',
+      (t) async {
+    // N1: Spärliche Punkte mit Plattform-Tempo → maxSpeedMps == null.
+    _size(t, const Size(390, 2400));
+    FakeBasemap();
+    final sparse = [
+      for (var i = 0; i < 12; i++)
+        RoutePoint(
+          seq: i,
+          tsMs: 1798790400000 + i * 16000,
+          lat: 47.3 - (i * 160.0) / kMetersPerDegree,
+          lng: 13.4,
+          alt: 2000 - i * 30.0,
+          accuracy: 5,
+          speed: 25.0,
+        ),
+    ];
+    final d = analyzeSkiSession(points: sparse)!;
+    expect(d.runs.single.maxSpeedMps, isNull);
+    await t.pumpWidget(_app(TaktRunScreen(day: d, run: d.runs.single)));
+    await t.pumpAndSettle();
+    expect(t.takeException(), isNull);
+    expect(_k('run-spot-fastest'), findsNothing);
+  });
+
   testWidgets('B5: 360 px, 1,3× Schrift: die Beschriftungen bleiben ganz',
       (t) async {
     _size(t, const Size(360, 2400));

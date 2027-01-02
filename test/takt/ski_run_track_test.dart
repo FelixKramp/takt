@@ -266,6 +266,34 @@ void main() {
     expect(t.speedMps[t.fastest!], closeTo(_onSlope(13.8, 15), .05));
   });
 
+  test('A1: ohne gehaltenes Tempo bleiben ungehaltene Spitzen auch im Profil '
+      'und bei fastest weg', () {
+    // N1: 12 Punkte im 16-s-Abstand mit Plattform-Tempo 25 m/s (90 km/h) bzw.
+    // einem isolierten 1-s-Sprung 38 m/s (136,8 km/h).
+    final sparse = [
+      for (var i = 0; i < 12; i++)
+        RoutePoint(
+          seq: i,
+          tsMs: 1798790400000 + i * 16000,
+          lat: 47.3 - (i * 160.0) / kMetersPerDegree,
+          lng: 13.4,
+          alt: 2000 - i * 30.0,
+          accuracy: 5,
+          speed: i == 5 ? 38.0 : 25.0,
+        ),
+    ];
+    final day = analyzeSkiSession(points: sparse)!;
+    expect(day.runs, hasLength(1));
+    expect(day.runs.single.maxSpeedMps, isNull);
+    expect(day.maxSpeedMps, isNull);
+    for (final p in day.profile) {
+      expect(p.speedMps, isNull);
+    }
+    final t = RunTrack.of(day, day.runs.single);
+    expect(t.fastest, isNull);
+    expect(t.speedMps, everyElement(isNull));
+  });
+
   test('B6: Zeit je Tempobereich ergibt genau 100 Prozent', () {
     // 30 s mit 28,8, 30 s mit 57,6 und 30 s mit 43,2 km/h.
     final t = _track(_legs);

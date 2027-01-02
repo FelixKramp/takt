@@ -255,6 +255,7 @@ void main() {
     // noch einmal ab.
     final (midAgain, _) = trimSkiResult(mid, route, cut(120, 239));
     expect(midAgain.duration.inSeconds, closeTo(480, 3));
+    expect(midAgain.hr.length, mid.hr.length);
 
     final (same, whole) = trimSkiResult(r, route, null);
     expect((identical(same, r), identical(whole, route)), (true, true));
@@ -451,6 +452,120 @@ void main() {
         SkiEdit(flatLift.first.tsMs, flatLift.last.tsMs, SkiSegmentKind.lift),
       ]);
       expect(await ticks(), contains('l1'));
+    });
+
+    test('B2: Umstellen einer flachen Gondel oder zweiten Abfahrt löscht '
+        'keine benachbarten Haken im Sammelheft', () async {
+      // N2: (1) Bergfahrt-Lift l1 + flache Verbindungsgondel l2 (per B2 auf Lift)
+      // → beide Lifte bleiben abgehakt.
+      // (2) Piste p1 + 20-min-Hüttenpause + Piste p2 mit Höhensprung (per B2 auf
+      // Abfahrt) → beide Pisten bleiben abgehakt.
+      const l1Line = [(300.0, 0.0), (300.0, 1000.0)];
+      const l2Line = [(300.0, 1000.0), (1300.0, 1000.0)];
+      const p1Line = [(0.0, 2000.0), (0.0, 1000.0)];
+      const p2Line = [(0.0, 1000.0), (0.0, 0.0)];
+      final gL1 = fix.lineOf(l1Line), gL2 = fix.lineOf(l2Line);
+      final gP1 = fix.lineOf(p1Line), gP2 = fix.lineOf(p2Line);
+      await BookletStore.install(SkiResort(
+        id: 'way/n2',
+        name: 'N2',
+        box: GeoBox.of([...gL1, ...gL2, ...gP1, ...gP2])!,
+        isArea: true,
+        pistes: [
+          for (final (id, line) in [('p1', gP1), ('p2', gP2)])
+            ResortPiste(
+              id: id,
+              ref: id,
+              name: id,
+              difficulty: PisteDifficulty.red,
+              lengthM: 1000,
+              lines: [line],
+              paths: const [
+                [0],
+              ],
+              timedLine: line,
+            ),
+        ],
+        lifts: [
+          for (final (id, line) in [('l1', gL1), ('l2', gL2)])
+            ResortLift(
+              id: id,
+              name: id,
+              liftKind: LiftKind.gondola,
+              lengthM: 1000,
+              lines: [line],
+            ),
+        ],
+        updatedMs: 1,
+      ));
+
+      // Fall 1: Bergfahrt l1 (1000→1500 m) + 2 min Umsteigen + flache Gondel l2
+      final liftPts = fix.chainRides([
+        (t) => fix.ride(l1Line, startMs: t, speed: 5, altTop: 1000, altEnd: 1500),
+        (t) => fix.ride([(300, 1000), (305, 1000)],
+            startMs: t + 120000, speed: 1, altTop: 1500, altEnd: 1500),
+        (t) => fix.ride(l2Line, startMs: t, speed: 8, altTop: 1500, altEnd: 1495),
+      ], t0);
+      final l2Start = liftPts.last.tsMs - (1000 / 8 * 1000).round();
+      await LocalDb.putSession({
+        'id': 'n2-lift',
+        'start_ts': liftPts.first.tsMs ~/ 1000,
+        'end_ts': liftPts.last.tsMs ~/ 1000 + 1,
+        'type': 'skiing',
+        'status': 'done',
+        'source': 'manual',
+        'created_at': t0,
+      });
+      await LocalDb.appendRoutePoints(
+          'n2-lift', [for (final p in liftPts) p.toRow('n2-lift')]);
+      await BookletStore.matchSession('n2-lift');
+      Future<Set<String>> got() async =>
+          {for (final c in await BookletStore.checkins('way/n2')) c.itemId};
+      expect(await got(), {'l1'});
+      await SkiEditStore.save(
+          'n2-lift', [SkiEdit(l2Start, liftPts.last.tsMs, SkiSegmentKind.lift)]);
+      expect(await got(), {'l1', 'l2'});
+
+      // Fall 2: Piste p1 (2000→1500 m) + 20 min Hüttenpause + Piste p2 mit
+      // 80-m-Höhensprung (1500→1000 m), p2 auf „Abfahrt" umgestellt.
+      final p1Pts = fix.ride(p1Line,
+          startMs: t0 + 7200000, speed: 12, altTop: 2000, altEnd: 1500);
+      final p2Raw = fix.ride(p2Line,
+          startMs: p1Pts.last.tsMs + 20 * 60000,
+          speed: 12,
+          altTop: 1500,
+          altEnd: 1000);
+      final mid = p2Raw.length ~/ 2;
+      final p2Pts = [
+        for (var i = 0; i < p2Raw.length; i++)
+          RoutePoint(
+            seq: p1Pts.length + i,
+            tsMs: p2Raw[i].tsMs,
+            lat: p2Raw[i].lat,
+            lng: p2Raw[i].lng,
+            alt: i >= mid && i < mid + 25 ? p2Raw[i].alt! + 80 : p2Raw[i].alt,
+            accuracy: p2Raw[i].accuracy,
+            speed: p2Raw[i].speed,
+          ),
+      ];
+      final runPts = [...p1Pts, ...p2Pts];
+      await LocalDb.putSession({
+        'id': 'n2-piste',
+        'start_ts': runPts.first.tsMs ~/ 1000,
+        'end_ts': runPts.last.tsMs ~/ 1000 + 1,
+        'type': 'skiing',
+        'status': 'done',
+        'source': 'manual',
+        'created_at': t0,
+      });
+      await LocalDb.appendRoutePoints(
+          'n2-piste', [for (final p in runPts) p.toRow('n2-piste')]);
+      await BookletStore.matchSession('n2-piste');
+      expect(await got(), contains('p1'));
+      await SkiEditStore.save('n2-piste', [
+        SkiEdit(p2Pts.first.tsMs, p2Pts.last.tsMs, SkiSegmentKind.downhill),
+      ]);
+      expect(await got(), containsAll(['p1', 'p2']));
     });
 
     test('B2: gekürzte Dauer gilt auch in Heute und Verlauf, Original bleibt',

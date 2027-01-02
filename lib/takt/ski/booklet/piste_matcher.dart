@@ -145,13 +145,28 @@ List<_Leg> _legsWithEdits(
     }
   }
   if (forced.isEmpty) return auto;
-  final merged = <_Leg>[
-    for (final l in auto)
-      if (!forced.any(
-          (f) => f.lift == l.lift && l.start <= f.end && l.end >= f.start))
-        l,
-    ...forced,
-  ]..sort((a, b) => a.start.compareTo(b.start));
+  // Unberührte Teile eines Auto-Legs behalten (N2): nur der von einem
+  // erzwungenen Abschnitt derselben Art abgedeckte Bereich wird ausgeschnitten.
+  final merged = <_Leg>[...forced];
+  for (final l in auto) {
+    var pieces = <(int, int)>[(l.start, l.end)];
+    for (final f in forced) {
+      if (f.lift != l.lift) continue;
+      pieces = [
+        for (final (a, b) in pieces)
+          if (b < f.start || a > f.end)
+            (a, b)
+          else ...[
+            if (a < f.start - 1) (a, f.start - 1),
+            if (b > f.end + 1) (f.end + 1, b),
+          ],
+      ];
+    }
+    for (final (a, b) in pieces) {
+      merged.add(_Leg(l.lift, 0, a, b));
+    }
+  }
+  merged.sort((a, b) => a.start.compareTo(b.start));
   var ups = 0, downs = 0;
   return [
     for (final l in merged)

@@ -207,7 +207,37 @@ class TaktSkiController implements LiveSkiBridge {
   void onRoutePoint(RoutePoint p) {
     if (!_running || _disposed || _paused) return;
 
-    // GPS-Höhe sanft glätten (3-Punkt-Schnitt)
+    // 1) Zuerst GPS-Lücke erkennen (M3), BEVOR Höhenglättung oder Barometer-
+    // Anker die Vor-Lücken-Höhe einrechnen.
+    var stepDist = 0.0;
+    var gap = false;
+    double? derivedSpeed;
+    if (_window.isNotEmpty) {
+      final prev = _window.last;
+      final dtMs = p.tsMs - prev.tsMs;
+      final d = rmath.haversineMeters(prev.lat, prev.lng, p.lat, p.lng);
+      final implausible = rmath.isImplausibleSegment(d, dtMs,
+          maxSpeedMps: kSkiMaxPlausibleSpeedMps);
+      // Feature 25 (M3): Nach App-Abbruch oder langer GPS-Lücke weder Strecke
+      // noch Höhe über die Lücke zählen und die Linie offen lassen.
+      gap = (implausible && d > 15) || (dtMs > 10000 && d > 60);
+      if (gap) {
+        if (_inRun && dtMs > 20000) _finishCurrentRun(prev.tsMs);
+        _runPeak.cut();
+        _dayPeak.cut();
+        _window.clear();
+        _recentGpsAlts.clear();
+        _baroAnchorGpsAlt = null;
+        _lastAltM = null;
+      } else if (!implausible) {
+        stepDist = d;
+        if (dtMs > 200 && dtMs <= 15000) {
+          derivedSpeed = d / (dtMs / 1000.0);
+        }
+      }
+    }
+
+    // 2) GPS-Höhe sanft glätten (3-Punkt-Schnitt) — nach einer Lücke frisch.
     double? gpsSmoothAlt;
     if (p.alt != null && p.alt!.isFinite) {
       _recentGpsAlts.add(p.alt!);
@@ -232,32 +262,6 @@ class TaktSkiController implements LiveSkiBridge {
     final altNow = useBaro
         ? _baroAnchorGpsAlt! + _imu.lastBaroDeltaM!
         : (gpsSmoothAlt ?? _lastAltM);
-
-    var stepDist = 0.0;
-    var gap = false;
-    double? derivedSpeed;
-    if (_window.isNotEmpty) {
-      final prev = _window.last;
-      final dtMs = p.tsMs - prev.tsMs;
-      final d = rmath.haversineMeters(prev.lat, prev.lng, p.lat, p.lng);
-      final implausible = rmath.isImplausibleSegment(d, dtMs,
-          maxSpeedMps: kSkiMaxPlausibleSpeedMps);
-      // Feature 25 (M3): Nach App-Abbruch oder langer GPS-Lücke weder Strecke
-      // noch Höhe über die Lücke zählen und die Linie offen lassen.
-      gap = (implausible && d > 15) || (dtMs > 10000 && d > 60);
-      if (gap) {
-        if (_inRun && dtMs > 20000) _finishCurrentRun(prev.tsMs);
-        _runPeak.cut();
-        _dayPeak.cut();
-        _window.clear();
-        _lastAltM = null;
-      } else if (!implausible) {
-        stepDist = d;
-        if (dtMs > 200 && dtMs <= 15000) {
-          derivedSpeed = d / (dtMs / 1000.0);
-        }
-      }
-    }
 
     // Manche Android-Geräte & der Emulator liefern speed == 0.0 trotz Bewegung.
     final usablePlatformSpeed = p.speed != null &&
