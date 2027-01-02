@@ -1749,8 +1749,14 @@ Future<ActivityResult> _detailOf(
     final usedBundleSplit = decoded.length == 5;
     // …and whether that split was binned by the pass that produced the bands.
     final rebinned = usedBundleSplit && b['zone_min_rebinned'] != false;
+    // TAKT (Feature 25, B2): Liste trägt ggf. die gekürzte Dauer, für HR-Raster
+    // und trimSkiResult zählt erst die Rohdauer der Session.
+    final rawDuration = b['duration_min'] is num
+        ? Motion.tick * 60 * (b['duration_min'] as num).toInt()
+        : w.duration;
     out = out.copyWith(
-      hr: _denseMinutes(b['hr'], w.duration),
+      duration: rawDuration,
+      hr: _denseMinutes(b['hr'], rawDuration),
       // TAKT (Feature 09): wann die Kurve beginnt, für die abgelesene Uhrzeit.
       hrFrom: _firstHrAt(b['hr']),
       // The session's own mean, computed over its heart-rate stream.

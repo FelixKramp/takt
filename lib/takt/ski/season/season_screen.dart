@@ -244,9 +244,9 @@ class _TaktSkiSeasonScreenState extends State<TaktSkiSeasonScreen> {
               label: t.days,
               value: '${sum.days}',
               unit: '',
-              sub: sum.dropM == null || sum.timed == 0
+              sub: sum.dropM == null || sum.vertDays == 0
                   ? null
-                  : t.perDay(t.vertical(sum.dropM! / sum.timed)),
+                  : t.perDay(t.vertical(sum.dropM! / sum.vertDays)),
             ),
             SkiScoreTile(
               label: t.runsTitle,

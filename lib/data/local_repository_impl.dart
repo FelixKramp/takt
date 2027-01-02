@@ -44,6 +44,7 @@ import 'local_repository.dart';
 import 'series_codec.dart';
 import '../gps/route_models.dart';
 import '../gps/route_math.dart' as rmath;
+import '../takt/ski/edit/ski_edits.dart' show applyEditedSkiDurations;
 
 class LocalRepositoryImpl extends LocalRepository {
   LocalRepositoryImpl({required this.getProfileMap, this.saveProfileFields, this.onActivitiesChanged});
@@ -1055,11 +1056,15 @@ class LocalRepositoryImpl extends LocalRepository {
 
   @override
   Future<List<Map<String, dynamic>>> sessionsBetween(
-          int fromSec, int toSec) async =>
-      [
-        for (final r in await LocalDb.sessionsInRange(fromSec, toSec - 1))
-          _workoutOf(r),
-      ];
+      int fromSec, int toSec) async {
+    final workouts = [
+      for (final r in await LocalDb.sessionsInRange(fromSec, toSec - 1))
+        _workoutOf(r),
+    ];
+    // TAKT (Feature 25, B2): gekürzte Skitage tragen ihre neue Dauer.
+    await applyEditedSkiDurations(workouts);
+    return workouts;
+  }
 
   @override
   Future<Map<String, dynamic>> getDaySleep(String date) => _daySleep(date);
@@ -2502,6 +2507,9 @@ class LocalRepositoryImpl extends LocalRepository {
     } catch (_) {
       /* stats are an enrichment — the list still renders without them */
     }
+
+    // TAKT (Feature 25, B2): gekürzte Skitage tragen ihre neue Dauer.
+    await applyEditedSkiDurations(workouts);
 
     // Summary excludes live sessions (no final stats yet).
     final done = workouts.where((w) => w['status'] != 'live');

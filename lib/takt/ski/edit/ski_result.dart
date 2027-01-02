@@ -13,20 +13,21 @@ import 'ski_edits.dart';
     ActivityResult r, WorkoutRoute route, SkiTelemetryData? extras) {
   final kept = keptRoute(route, extras);
   if (identical(kept, route) || !kept.hasPath) return (r, route);
-  final pts = kept.points;
-  final start = pts.first.tsMs == route.points.first.tsMs
-      ? r.start
-      : DateTime.fromMillisecondsSinceEpoch(pts.first.tsMs);
-  final end = pts.last.tsMs == route.points.last.tsMs
+  final origStartMs = r.start.millisecondsSinceEpoch;
+  // Idempotent, auch wenn r.duration aus der gekürzten Liste kommt (Mitte
+  // gelöscht): das unveränderte Ende der Originalspur liefert die obere Grenze.
+  final origEndMs = math.max(
+      r.start.add(r.duration).millisecondsSinceEpoch, route.points.last.tsMs);
+  final span = trimmedSkiSpan(
+    [for (final p in route.points) p.tsMs],
+    origStartMs,
+    origEndMs,
+    extras!.edits,
+  )!;
+  final start = DateTime.fromMillisecondsSinceEpoch(span.startMs);
+  final end = kept.points.last.tsMs == route.points.last.tsMs
       ? r.start.add(r.duration)
-      : DateTime.fromMillisecondsSinceEpoch(pts.last.tsMs);
-  var gone = 0;
-  for (var i = 1; i < pts.length; i++) {
-    final a = pts[i - 1].tsMs, b = pts[i].tsMs;
-    if (extras!.edits.any((e) => e.deletes && e.fromMs > a && e.toMs < b)) {
-      gone += b - a;
-    }
-  }
+      : DateTime.fromMillisecondsSinceEpoch(kept.points.last.tsMs);
 
   final from = r.hrFrom ?? r.start;
   DateTime minute(int i) => from.add(Duration(minutes: i));
@@ -40,10 +41,11 @@ import 'ski_edits.dart';
   return (
     r.copyWith(
       start: start,
-      duration: end.difference(start) - Duration(milliseconds: gone),
+      duration: span.duration,
+      clearHr: true,
       hr: [
         for (final i in slots)
-          extras!.deleted(minute(i).millisecondsSinceEpoch + 30000)
+          extras.deleted(minute(i).millisecondsSinceEpoch + 30000)
               ? null
               : r.hr[i],
       ],
@@ -55,7 +57,7 @@ import 'ski_edits.dart';
           ? null
           : math.min(r.maxHr!, bpm.reduce(math.max)),
       zoneMinutes: bpm.isEmpty || edges == null || edges.length != 5
-          ? null
+          ? const []
           : [
               for (var z = 0; z < 5; z++)
                 bpm

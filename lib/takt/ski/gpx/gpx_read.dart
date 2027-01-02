@@ -72,7 +72,7 @@ String? _attr(String attrs, String name) {
 
 final _tags = <String, RegExp>{};
 String? _tag(String body, String name) =>
-    (_tags[name] ??= RegExp('<(?:\\w+:)?$name(?:\\s[^>]*)?>([^<]*)<'))
+    (_tags[name] ??= RegExp('<(?:\\w+:)?$name(?:\\s[^<>]*)?>([^<]*)<'))
         .firstMatch(body)
         ?.group(1);
 
@@ -92,7 +92,7 @@ String _withoutComments(String s) {
 GpxDay readGpxDay(List<int> bytes) {
   if (bytes.length > kMaxGpxBytes) throw const GpxException(GpxProblem.tooBig);
   final text = _withoutComments(utf8.decode(bytes, allowMalformed: true));
-  final root = RegExp(r'<(?:\w+:)?gpx\b([^>]*)>').firstMatch(text);
+  final root = RegExp(r'<(?:\w+:)?gpx\b([^<>]*)>').firstMatch(text);
   if (root == null || !RegExp(r'</(?:\w+:)?gpx\s*>').hasMatch(text)) {
     throw const GpxException(GpxProblem.broken);
   }

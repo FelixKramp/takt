@@ -178,6 +178,20 @@ void main() {
     expect(find.byKey(const ValueKey('ski-edit-restore')), findsNothing);
   });
 
+  testWidgets('B2: Rückgängig-Meldung bleibt nicht über Screen-Wechsel kleben',
+      (t) async {
+    // K3: SnackBar mit Aktion verschwindet nach Ablauf von selbst (persist: false).
+    _size(t, const Size(390, 1100));
+    final b = await open(t);
+    final wrong = b.day!.spans(b.day!.analyze()!)[2];
+    await tapSpan(t, wrong.fromMs);
+    await tapKey(t, 'ski-span-as-downhill');
+    expect(find.byType(SnackBar), findsOneWidget);
+    await t.pump(const Duration(seconds: 6));
+    await t.pumpAndSettle();
+    expect(find.byType(SnackBar), findsNothing);
+  });
+
   testWidgets('B2: die Heimfahrt am Ende der letzten Abfahrt kürzen', (t) async {
     _size(t, const Size(390, 1100));
     final b = await open(t);

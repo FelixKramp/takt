@@ -94,7 +94,8 @@ class TaktSkiController implements LiveSkiBridge {
   final List<({int tsMs, double lat, double lng, double? alt, double? speed})>
       _window = [];
   // Kompakte Live-Strecke (max. 400 Punkte) für farbcodierte Live-Route (A5)
-  final List<({double lat, double lng, SkiSegmentKind kind, double? speed})>
+  final List<
+          ({double lat, double lng, SkiSegmentKind kind, double? speed, bool gap})>
       _rawPath = [];
 
   // Höhen-Tracking (mit Plausibilitätsprüfung für Barometer)
@@ -177,6 +178,8 @@ class TaktSkiController implements LiveSkiBridge {
     if (paused) {
       _phase = SkiSegmentKind.pause;
       _currentSpeedMps = null;
+      _runPeak.cut();
+      _dayPeak.cut();
     }
     _emitIfChanged(force: true);
   }
@@ -231,13 +234,24 @@ class TaktSkiController implements LiveSkiBridge {
         : (gpsSmoothAlt ?? _lastAltM);
 
     var stepDist = 0.0;
+    var gap = false;
     double? derivedSpeed;
     if (_window.isNotEmpty) {
       final prev = _window.last;
       final dtMs = p.tsMs - prev.tsMs;
       final d = rmath.haversineMeters(prev.lat, prev.lng, p.lat, p.lng);
-      if (!rmath.isImplausibleSegment(d, dtMs,
-          maxSpeedMps: kSkiMaxPlausibleSpeedMps)) {
+      final implausible = rmath.isImplausibleSegment(d, dtMs,
+          maxSpeedMps: kSkiMaxPlausibleSpeedMps);
+      // Feature 25 (M3): Nach App-Abbruch oder langer GPS-Lücke weder Strecke
+      // noch Höhe über die Lücke zählen und die Linie offen lassen.
+      gap = (implausible && d > 15) || (dtMs > 10000 && d > 60);
+      if (gap) {
+        if (_inRun && dtMs > 20000) _finishCurrentRun(prev.tsMs);
+        _runPeak.cut();
+        _dayPeak.cut();
+        _window.clear();
+        _lastAltM = null;
+      } else if (!implausible) {
         stepDist = d;
         if (dtMs > 200 && dtMs <= 15000) {
           derivedSpeed = d / (dtMs / 1000.0);
@@ -276,14 +290,34 @@ class TaktSkiController implements LiveSkiBridge {
     _phase = newPhase;
 
     // Live-Pfad mitschreiben (für farbcodierte Live-Route in A5)
-    _rawPath.add((lat: p.lat, lng: p.lng, kind: newPhase, speed: speed));
+    _rawPath.add(
+        (lat: p.lat, lng: p.lng, kind: newPhase, speed: speed, gap: gap));
     if (_rawPath.length > 400) {
-      // Jeden zweiten Punkt behalten, damit die Form der gesamten Tour bleibt.
-      final thinned = <({double lat, double lng, SkiSegmentKind kind, double? speed})>[];
-      for (var i = 0; i < _rawPath.length; i += 2) {
-        thinned.add(_rawPath[i]);
+      // Jeden zweiten Punkt behalten; Lücken von übersprungenen Punkten auf den
+      // nächsten behaltenen Punkt übernehmen, damit keine Lücke zugeht.
+      final thinned = <({
+        double lat,
+        double lng,
+        SkiSegmentKind kind,
+        double? speed,
+        bool gap,
+      })>[];
+      var carryGap = false;
+      for (var i = 0; i < _rawPath.length; i++) {
+        final cur = _rawPath[i];
+        if (i.isEven || i == _rawPath.length - 1) {
+          thinned.add((
+            lat: cur.lat,
+            lng: cur.lng,
+            kind: cur.kind,
+            speed: cur.speed,
+            gap: cur.gap || carryGap,
+          ));
+          carryGap = false;
+        } else {
+          carryGap = carryGap || cur.gap;
+        }
       }
-      if (thinned.last != _rawPath.last) thinned.add(_rawPath.last);
       _rawPath
         ..clear()
         ..addAll(thinned);
@@ -314,13 +348,19 @@ class TaktSkiController implements LiveSkiBridge {
         _runPeak.cut();
         _dayPeak.cut();
       }
-    } else if (_inRun) {
-      if (newPhase == SkiSegmentKind.lift) {
-        _finishCurrentRun(p.tsMs);
-      } else {
-        _nonDownhillSinceMs ??= p.tsMs;
-        if (p.tsMs - _nonDownhillSinceMs! > 20000) {
-          _finishCurrentRun(_nonDownhillSinceMs!);
+    } else {
+      // Feature 25 (M2): außerhalb von Abfahrt nie über eine Pause oder einen
+      // Lift zwei Einzelspitzen zu einem gehaltenen Höchsttempo verbinden.
+      _runPeak.cut();
+      _dayPeak.cut();
+      if (_inRun) {
+        if (newPhase == SkiSegmentKind.lift) {
+          _finishCurrentRun(p.tsMs);
+        } else {
+          _nonDownhillSinceMs ??= p.tsMs;
+          if (p.tsMs - _nonDownhillSinceMs! > 20000) {
+            _finishCurrentRun(_nonDownhillSinceMs!);
+          }
         }
       }
     }
@@ -419,6 +459,7 @@ class TaktSkiController implements LiveSkiBridge {
           dy + (hiLat - p.lat) / span,
           p.kind,
           p.speed,
+          gap: p.gap,
         ),
     ];
   }

@@ -398,6 +398,7 @@ class ActivityResult {
     // TAKT (Feature 25, B2): ein von Hand gekürzter Skitag.
     DateTime? start,
     Duration? duration,
+    bool clearHr = false,
     String? sessionId,
     double? rpe,
     int? avgHr,
@@ -429,15 +430,17 @@ class ActivityResult {
         private: private,
         sessionId: sessionId ?? this.sessionId,
         rpe: rpe ?? this.rpe,
-        avgHr: avgHr ?? this.avgHr,
-        maxHr: maxHr ?? this.maxHr,
+        avgHr: clearHr ? avgHr : (avgHr ?? this.avgHr),
+        maxHr: clearHr ? maxHr : (maxHr ?? this.maxHr),
         hrr60: hrr60 ?? this.hrr60,
         vo2max: vo2max ?? this.vo2max,
         calories: calories,
         strain: strain,
         hr: hr ?? this.hr,
-        hrFrom: hrFrom ?? this.hrFrom,
-        zoneMinutes: zoneMinutes ?? this.zoneMinutes,
+        hrFrom: clearHr ? hrFrom : (hrFrom ?? this.hrFrom),
+        zoneMinutes: clearHr
+            ? (zoneMinutes ?? const [])
+            : (zoneMinutes ?? this.zoneMinutes),
         zoneSource: zoneSource ?? this.zoneSource,
         zoneMaxHr: zoneMaxHr ?? this.zoneMaxHr,
         zoneLowerBpm: zoneLowerBpm ?? this.zoneLowerBpm,
@@ -883,6 +886,7 @@ class _ActivitySummaryState extends State<ActivitySummary> {
 
   /// TAKT (Feature 25, B2): nach einer Korrektur an der Zeitleiste.
   Future<void> _reloadSki() async {
+    if (!mounted) return;
     final app = appOf(context), id = r.sessionId;
     if (app == null || id == null) return;
     final fresh = await taktWorkoutResult(app, id);

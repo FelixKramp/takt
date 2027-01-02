@@ -147,7 +147,10 @@ object TaktSkiFence {
     @SuppressLint("MissingPermission") // Ohne Erlaubnis sagen die Play-Dienste ab.
     private fun arm(ctx: Context, done: (Boolean) -> Unit) {
         val stations = stations(ctx)
-        if (stations.length() == 0) return done(true)
+        if (stations.length() == 0) {
+            prefs(ctx).edit().putInt(KEY_BOOT, boots(ctx)).apply()
+            return done(true)
+        }
         try {
             val fences = (0 until stations.length()).map { i ->
                 val s = stations.getJSONObject(i)

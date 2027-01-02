@@ -1,6 +1,7 @@
 // Feature 25, B2 – Einen Skitag nachträglich korrigieren.
 import 'package:flutter_test/flutter_test.dart';
 import 'package:openstrap_edge/data/db.dart';
+import 'package:openstrap_edge/data/local_repository_impl.dart';
 import 'package:openstrap_edge/gps/route_models.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_models.dart';
 import 'package:openstrap_edge/takt/ski/booklet/booklet_store.dart';
@@ -250,9 +251,43 @@ void main() {
     expect(mid.start, start);
     expect(mid.duration.inSeconds, closeTo(480, 3));
     expect(mid.hr.where((v) => v == null).length, 2);
+    // Idempotent: ein zweiter Aufruf auf bereits gekürzter Dauer zieht nicht
+    // noch einmal ab.
+    final (midAgain, _) = trimSkiResult(mid, route, cut(120, 239));
+    expect(midAgain.duration.inSeconds, closeTo(480, 3));
 
     final (same, whole) = trimSkiResult(r, route, null);
     expect((identical(same, r), identical(whole, route)), (true, true));
+
+    // M5: Liegt im behaltenen Teil gar kein Puls, müssen alte Werte weg.
+    final hrOnlyEnd = WorkoutRoute(
+      sessionId: 's',
+      points: day.pts,
+      hr: [
+        for (var i = 300; i < 600; i++)
+          HrSample(tsMs: t0 + i * 1000, hr: 165),
+      ],
+      distanceMeters: 1,
+      movingSec: 1,
+      splitsKm: const [],
+      splitsMi: const [],
+    );
+    final rEnd = ActivityResult(
+      activityByName('skiing')!,
+      start: start,
+      duration: const Duration(minutes: 10),
+      avgHr: 165,
+      maxHr: 175,
+      hr: [for (var i = 0; i < 10; i++) i < 5 ? null : 165.0],
+      hrFrom: start.add(const Duration(minutes: 5)),
+      zoneMinutes: const [0, 0, 0, 5, 0],
+      zoneLowerBpm: const [90, 110, 150, 160, 190],
+    );
+    final (noHr, _) = trimSkiResult(rEnd, hrOnlyEnd, cut(300, 9999));
+    expect(noHr.avgHr, isNull);
+    expect(noHr.maxHr, isNull);
+    expect(noHr.hrFrom, isNull);
+    expect(noHr.zoneMinutes, isEmpty);
   });
 
   group('Datenbank', () {
@@ -356,6 +391,98 @@ void main() {
       expect(await rows('takt_ski_edits'), 1);
       await LocalDb.deleteSession('s1');
       expect(await rows('takt_ski_edits'), 0);
+    });
+
+    test('B2: von Hand umgestellte Abfahrt (trotz Höhensprung) und flache '
+        'Gondel liefern Haken im Sammelheft', () async {
+      // K1a: 60-m-GPS-Höhensprung mitten auf der Piste zerreißt sie in zwei
+      // Legs. Nach Umstellen auf „Abfahrt" muss die Piste abgehakt sein.
+      await store();
+      final pts = fix.ride([(0, 1520), (0, -20)],
+          startMs: t0, speed: 12, altTop: 1900, altEnd: 1500);
+      final mid = pts.length ~/ 2;
+      final jump = [
+        for (var i = 0; i < pts.length; i++)
+          RoutePoint(
+            seq: i,
+            tsMs: pts[i].tsMs,
+            lat: pts[i].lat,
+            lng: pts[i].lng,
+            alt: i >= mid && i < mid + 25 ? pts[i].alt! + 80 : pts[i].alt,
+            accuracy: pts[i].accuracy,
+            speed: pts[i].speed,
+          ),
+      ];
+      await LocalDb.putSession({
+        'id': 'k1a',
+        'start_ts': t0 ~/ 1000,
+        'end_ts': jump.last.tsMs ~/ 1000 + 1,
+        'type': 'skiing',
+        'status': 'done',
+        'source': 'manual',
+        'created_at': t0,
+      });
+      await LocalDb.appendRoutePoints(
+          'k1a', [for (final p in jump) p.toRow('k1a')]);
+      await LocalDb.deleteSession('s1');
+      await BookletStore.matchSession('k1a');
+      expect(await ticks(), isEmpty);
+
+      await SkiEditStore.save(
+          'k1a', [SkiEdit(jump.first.tsMs, jump.last.tsMs, SkiSegmentKind.downhill)]);
+      expect(await ticks(), contains('p1'));
+
+      // K1b: Flache/leicht fallende Verbindungsgondel auf „Lift" gestellt
+      // liefert im Sammelheft den Lift-Haken.
+      final flatLift = fix.ride(up,
+          startMs: t0 + 3600000, speed: 8, altTop: 1700, altEnd: 1690);
+      await LocalDb.putSession({
+        'id': 'k1b',
+        'start_ts': flatLift.first.tsMs ~/ 1000,
+        'end_ts': flatLift.last.tsMs ~/ 1000 + 1,
+        'type': 'skiing',
+        'status': 'done',
+        'source': 'manual',
+        'created_at': t0,
+      });
+      await LocalDb.appendRoutePoints(
+          'k1b', [for (final p in flatLift) p.toRow('k1b')]);
+      await SkiEditStore.save('k1b', [
+        SkiEdit(flatLift.first.tsMs, flatLift.last.tsMs, SkiSegmentKind.lift),
+      ]);
+      expect(await ticks(), contains('l1'));
+    });
+
+    test('B2: gekürzte Dauer gilt auch in Heute und Verlauf, Original bleibt',
+        () async {
+      // K4: Nach Löschen der Abfahrt zeigt die Trainingsliste die gekürzte
+      // Dauer; Wiederherstellen bringt die Originaldauer zurück.
+      final pts = await store();
+      final origMin = (pts.last.tsMs - pts.first.tsMs) ~/ 60000;
+      await (await LocalDb.instance).update(
+          'sessions', {'duration_min': origMin},
+          where: 'id = ?', whereArgs: ['s1']);
+      final run = _ana(pts).runs.single;
+      await SkiEditStore.save(
+          's1', [SkiEdit.delete(run.startTsMs, run.endTsMs + 60000)]);
+
+      final repo = LocalRepositoryImpl(getProfileMap: () => const {});
+      final list = await repo.sessionsBetween(
+          t0 ~/ 1000 - 60, pts.last.tsMs ~/ 1000 + 60);
+      final w = list.singleWhere((e) => e['id'] == 's1');
+      expect(w['duration_min'], lessThan(origMin));
+      final month = (await repo.getWorkouts(range: 'all'))['workouts'] as List;
+      expect(
+          month.cast<Map>().singleWhere((e) => e['id'] == 's1')['duration_min'],
+          w['duration_min']);
+      // Die Originalspalte in `sessions` bleibt unberührt.
+      expect((await LocalDb.session('s1'))!['duration_min'], origMin);
+
+      await SkiEditStore.save('s1', const []);
+      final restored = await repo.sessionsBetween(
+          t0 ~/ 1000 - 60, pts.last.tsMs ~/ 1000 + 60);
+      expect(restored.singleWhere((e) => e['id'] == 's1')['duration_min'],
+          origMin);
     });
   });
 }

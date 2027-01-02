@@ -1103,10 +1103,9 @@ SkiRun _buildRun({
   final vertDrop = math.max(0.0, startAlt - endAlt);
 
   final avgSpeed = lengthM > 0 ? lengthM / durSec : null;
-  final peak = _peak(points, speeds, start, end);
-  final maxSpeed = peak != null && avgSpeed != null
-      ? math.max(peak, avgSpeed)
-      : (peak ?? avgSpeed);
+  // Feature 25, A1: nur gehaltenes Tempo zählt; nie aus dem Schnitt erfinden
+  // oder bei GPS-Zittern aufblähen.
+  final maxSpeed = _peak(points, speeds, start, end);
 
   // Gefälle: Gesamt & Maximum über ~40-m-Horizontal-Fenster
   final avgSlopeDeg =

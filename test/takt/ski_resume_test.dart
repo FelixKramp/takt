@@ -113,6 +113,29 @@ void main() {
     await finish(app);
   });
 
+  test('Randfall beendet: Live-Ski zählt die GPS-Lücke nach Abbruch nicht '
+      'als Pisten-km oder Höhenmeter', () async {
+    // M3: 60 s Abfahrt (~600 m, ~118 Hm), dann 10 min später 1500 m weiter
+    // südlich und 50 m tiefer.
+    await _live('s3gap', ageSec: 1800);
+    await _stored('s3gap', endedAgoSec: 600);
+    final app = await resume();
+    try {
+      final beforeDist = app.liveSkiBridge.listenable.value.downhillDistanceM;
+      final beforeDrop = app.liveSkiBridge.listenable.value.verticalDropM;
+      final t = nowMs();
+      spies.emitFix(47.35 - 2100 / 111195, 13.35, speed: 8, tsMs: t);
+      spies.emitFix(47.35 - 2110 / 111195, 13.35, speed: 8, tsMs: t + 1000);
+      await until(() => app.routeTracker!.pointCount >= 2);
+      final after = app.liveSkiBridge.listenable.value;
+      expect(after.downhillDistanceM - beforeDist, lessThan(100));
+      expect(after.verticalDropM - beforeDrop, lessThan(15));
+      expect(after.liveRoute.any((p) => p.gap), isTrue);
+    } finally {
+      await finish(app);
+    }
+  });
+
   test('Randfall beendet: ein Skitag läuft auch nach elf Stunden weiter, ein '
       'Lauf nicht', () async {
     await _live('s4', ageSec: 11 * 3600);

@@ -1,6 +1,6 @@
 # Plan: Feature 25
 
-Fortschritt: 12/13 Aufgaben
+Fortschritt: 17/18 Aufgaben
 
 | Anforderung | Aufgaben |
 |---|---|
@@ -27,4 +27,9 @@ Fortschritt: 12/13 Aufgaben
 - [x] 25-10 Saison auf einen Blick, Import-Knopf (B3, A6) — `ski_season_test.dart`, `ski_season_ui_test.dart`
 - [x] 25-11 Skitag korrigieren (B2) — `ski_edit_test.dart`, `ski_timeline_test.dart`
 - [x] 25-12 Erinnerung im Skigebiet (B1) — `ski_remind_test.dart`, `ski_remind_ui_test.dart`, `TaktSkiFenceTest.kt`
-- [ ] 25-13 Ganze Testsuite, Emulator, unabhängige Prüfung
+- [x] 25-13 Ganze Testsuite, Emulator, erste unabhängige Prüfung (`pruefung.md`, 6× Mittel, 4× Klein)
+- [x] 25-14 Befunde M1, M2, M3 beheben: echtes Höchsttempo ohne Schnitt-Aufblähung, Live-Peak über Pause kappen, Live-Lücke nach Abbruch (A1, Randfälle) — `ski_genauer_test.dart`, `ski_resume_test.dart`, `ski_run_track_test.dart`
+- [x] 25-15 Befund M4 beheben: GPX-Parser ohne quadratisches Backtracking (A6) — `ski_gpx_test.dart`
+- [x] 25-16 Befunde M5, M6, K1, K4 (+ H2, H3) beheben: Puls-Löschen, Backup-Cache-Abgleich, Sammelheft-Edits, gekürzte Dauer auf Heute (B2, B3) — `ski_edit_test.dart`, `ski_season_test.dart`
+- [x] 25-17 Befunde K2, K3 (+ H5) beheben: Talstation mehrteiliger Lifte, SnackBar-Verhalten (B1, B2, A6) — `ski_remind_test.dart`, `ski_timeline_test.dart`, `ski_season_ui_test.dart`
+- [ ] 25-18 Nachprüfung durch frischen Prüfer, Version, STAND, Release-Build

@@ -85,6 +85,24 @@ void main() {
     test('B1: ohne Lifte gibt es nichts zu bewachen', () {
       expect(skiStations(const []), isEmpty);
     });
+
+    test('B1: bei mehrteiligem Lift wird die Talstation bewacht, auch wenn '
+        'die obere Sektion vorn steht', () {
+      // K2: Sektion 2 (Mittelstation → Berg) steht vor Sektion 1 (Tal → Mitte).
+      final upper = lineOf([(0, 1000), (0, 2000)]);
+      final lower = lineOf([(0, 0), (0, 1000)]);
+      final multi = ResortLift(
+        id: 'bahn',
+        name: 'Bahn',
+        liftKind: LiftKind.gondola,
+        lengthM: 2000,
+        lines: [upper, lower],
+      );
+      final s = skiStations([_resort([multi])]);
+      expect(s, hasLength(1));
+      expect(geoDist(s.single.at, lower.first), lessThan(1));
+      expect(geoDist(s.single.at, upper.first), greaterThan(500));
+    });
   });
 
   group('An und aus', () {

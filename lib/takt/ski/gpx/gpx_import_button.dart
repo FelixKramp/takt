@@ -61,15 +61,19 @@ class _SkiImportButtonState extends State<SkiImportButton> {
     });
     final t = SkiDayText.of(context);
     final messenger = ScaffoldMessenger.maybeOf(context);
-    void say(String text, String id) => messenger?.showSnackBar(SnackBar(
-          content: Text(text),
-          action: SnackBarAction(
-            label: t.view,
-            onPressed: () {
-              if (mounted) unawaited(widget.backend.open(context, id));
-            },
-          ),
-        ));
+    void say(String text, String id) => messenger
+      ?..clearSnackBars()
+      ..showSnackBar(SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 4),
+        content: Text(text),
+        action: SnackBarAction(
+          label: t.view,
+          onPressed: () {
+            if (mounted) unawaited(widget.backend.open(context, id));
+          },
+        ),
+      ));
     try {
       final path = await widget.backend.pick();
       if (path == null) return;

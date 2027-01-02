@@ -181,5 +181,19 @@ void main() {
     final w = Stopwatch()..start();
     expect(() => readGpxDay(utf8.encode(evil)), throwsA(isA<GpxException>()));
     expect(w.elapsed, lessThan(const Duration(seconds: 5)));
+
+    // M4: ungeschlossene Sub-Tags dürfen kein O(N²)-Backtracking auslösen.
+    final unclosed = '<gpx><trk><trkseg><trkpt lat="47.3" lon="13.4">'
+        '${'<time ' * 20000}</trkpt></trkseg></trk></gpx>';
+    final w2 = Stopwatch()..start();
+    expect(() => readGpxDay(utf8.encode(unclosed)),
+        throwsA(isA<GpxException>()));
+    expect(w2.elapsed, lessThan(const Duration(milliseconds: 500)));
+
+    final unclosedRoot = '${'<gpx ' * 20000}</gpx>';
+    final w3 = Stopwatch()..start();
+    expect(() => readGpxDay(utf8.encode(unclosedRoot)),
+        throwsA(isA<GpxException>()));
+    expect(w3.elapsed, lessThan(const Duration(milliseconds: 500)));
   });
 }

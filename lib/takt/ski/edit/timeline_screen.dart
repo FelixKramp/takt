@@ -38,11 +38,17 @@ class TimelineBackend {
 }
 
 /// Öffnet die Zeitleiste. `true`, wenn etwas geändert wurde.
-Future<bool> openSkiTimeline(BuildContext c, String sessionId) async {
+Future<bool> openSkiTimeline(BuildContext c, String sessionId,
+    {VoidCallback? onChanged}) async {
   var changed = false;
   await Navigator.of(c).push(MaterialPageRoute<void>(
     builder: (_) => TaktSkiTimelineScreen(
-        sessionId: sessionId, onChanged: () => changed = true),
+      sessionId: sessionId,
+      onChanged: () {
+        changed = true;
+        onChanged?.call();
+      },
+    ),
   ));
   return changed;
 }
@@ -66,12 +72,25 @@ class TaktSkiTimelineScreen extends StatefulWidget {
 class _TaktSkiTimelineScreenState extends State<TaktSkiTimelineScreen> {
   SkiTimeline? _line;
   SkiAnalysis? _ski;
-  bool _failed = false, _busy = false;
+  bool _failed = false, _busy = false, _showedSnack = false;
+  ScaffoldMessengerState? _messenger;
 
   @override
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _messenger = ScaffoldMessenger.maybeOf(context);
+  }
+
+  @override
+  void dispose() {
+    if (_showedSnack) _messenger?.hideCurrentSnackBar();
+    super.dispose();
   }
 
   Future<void> _load() async {
@@ -97,37 +116,56 @@ class _TaktSkiTimelineScreenState extends State<TaktSkiTimelineScreen> {
     if (old == null || _busy) return;
     setState(() => _busy = true);
     final t = SkiDayText.of(context);
-    final messenger = ScaffoldMessenger.maybeOf(context);
+    final app = appOf(context);
+    final messenger = _messenger ?? ScaffoldMessenger.maybeOf(context);
+    void showSnack(SnackBar bar) {
+      _showedSnack = true;
+      messenger
+        ?..clearSnackBars()
+        ..showSnackBar(bar);
+    }
     try {
       final next = old.withEdits(edits);
       final ski = await offMain(next.analyze);
       if (ski == null) {
-        messenger?.showSnackBar(SnackBar(content: Text(t.nothingLeft)));
+        if (mounted) {
+          showSnack(SnackBar(
+            persist: false,
+            duration: const Duration(seconds: 4),
+            content: Text(t.nothingLeft),
+          ));
+        }
         return;
       }
       await widget.backend.save(widget.sessionId, edits);
+      app?.insightsRevision.value++;
       widget.onChanged?.call();
       if (!mounted) return;
       setState(() {
         _line = next;
         _ski = ski;
       });
-      messenger
-        ?..clearSnackBars()
-        ..showSnackBar(SnackBar(
-          content: Text(t.changed),
-          action: undo
-              ? null
-              : SnackBarAction(
-                  label: t.undo,
-                  onPressed: () {
-                    if (mounted) unawaited(_apply(old.edits, undo: true));
-                  },
-                ),
-        ));
+      showSnack(SnackBar(
+        persist: false,
+        duration: const Duration(seconds: 4),
+        content: Text(t.changed),
+        action: undo
+            ? null
+            : SnackBarAction(
+                label: t.undo,
+                onPressed: () {
+                  if (mounted) unawaited(_apply(old.edits, undo: true));
+                },
+              ),
+      ));
     } catch (_) {
-      messenger?.showSnackBar(
-          SnackBar(content: Text('${t.t.failed}. ${t.t.failedWhy}')));
+      if (mounted) {
+        showSnack(SnackBar(
+          persist: false,
+          duration: const Duration(seconds: 4),
+          content: Text('${t.t.failed}. ${t.t.failedWhy}'),
+        ));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }

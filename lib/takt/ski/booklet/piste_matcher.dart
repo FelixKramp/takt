@@ -67,9 +67,9 @@ List<BookletCheckin> matchSession({
   final ski = analyzeSkiSession(points: points, telemetry: telemetry);
   if (ski == null) return const [];
   final plane = MeterPlane(resort.box.center);
-  final track = _Track(
-      points, ski.profile, plane, telemetry?.edits ?? const <SkiEdit>[]);
-  final legs = _legs(points, ski.profile);
+  final edits = telemetry?.edits ?? const <SkiEdit>[];
+  final track = _Track(points, ski.profile, plane, edits);
+  final legs = _legsWithEdits(points, ski, edits);
   final out = <BookletCheckin>[];
 
   for (final leg in legs) {
@@ -81,7 +81,7 @@ List<BookletCheckin> matchSession({
     if (samples.length < 2) continue;
     if (leg.lift) {
       for (final l in resort.lifts) {
-        final c = _matchLift(l, samples, track, plane);
+        final c = _matchLift(l, samples, track, plane, forced: leg.forced);
         if (c == null) continue;
         out.add(BookletCheckin(
           kind: BookletKind.lift,
@@ -114,10 +114,49 @@ List<BookletCheckin> matchSession({
 // ── Abschnitte ─────────────────────────────────────────────────────────────
 
 class _Leg {
-  _Leg(this.lift, this.index, this.start, this.end);
+  _Leg(this.lift, this.index, this.start, this.end, {this.forced = false});
   final bool lift;
   final int index; // 1-basiert, getrennt für Abfahrten und Lifte
+  final bool forced;
   int start, end;
+}
+
+/// Feature 25 (K1): Wurde ein Abschnitt von Hand auf Abfahrt oder Lift
+/// umgestellt, gilt er im Sammelheft statt der durch Höhenumkehr zerstückelten
+/// Auto-Abschnitte (und auch für flache Verbindungsgondeln).
+List<_Leg> _legsWithEdits(
+    List<RoutePoint> pts, SkiAnalysis ski, List<SkiEdit> edits) {
+  final auto = _legs(pts, ski.profile);
+  if (edits.every((e) => e.deletes)) return auto;
+  final forced = <_Leg>[];
+  for (final s in ski.segments) {
+    if (s.kind != SkiSegmentKind.downhill && s.kind != SkiSegmentKind.lift) {
+      continue;
+    }
+    final touched = edits.any((e) =>
+        !e.deletes &&
+        e.kind == s.kind &&
+        e.fromMs <= s.endTsMs &&
+        e.toMs >= s.startTsMs);
+    if (touched) {
+      forced.add(_Leg(s.kind == SkiSegmentKind.lift, 0, s.startPointIndex,
+          s.endPointIndex,
+          forced: true));
+    }
+  }
+  if (forced.isEmpty) return auto;
+  final merged = <_Leg>[
+    for (final l in auto)
+      if (!forced.any(
+          (f) => f.lift == l.lift && l.start <= f.end && l.end >= f.start))
+        l,
+    ...forced,
+  ]..sort((a, b) => a.start.compareTo(b.start));
+  var ups = 0, downs = 0;
+  return [
+    for (final l in merged)
+      _Leg(l.lift, l.lift ? ++ups : ++downs, l.start, l.end, forced: l.forced),
+  ];
 }
 
 /// Zerlegt den Tag an den Umkehrpunkten der Höhe in Berg- und Abfahrten.
@@ -485,7 +524,8 @@ int _departure(List<_Sample> s, int first, double? gateMs) {
 }
 
 int? _matchLift(
-    ResortLift l, List<_Sample> samples, _Track track, MeterPlane plane) {
+    ResortLift l, List<_Sample> samples, _Track track, MeterPlane plane,
+    {bool forced = false}) {
   final lines = [for (final e in l.lines) MeterLine(e, plane)];
   final cover = _cover(lines, samples, kLiftCorridorM).all;
   final total = lines.fold<double>(0, (a, e) => a + e.length);
@@ -494,6 +534,7 @@ int? _matchLift(
         cover.fold<double>(0, (a, c) => a + c.way(back).bins.covered());
     final span = _span(cover, back);
     if (span == null || got < total * kMinLiftCoverage) continue;
+    if (forced) return samples[span.$1].tMs.round();
     final a = _altAt(track, samples[span.$1].point);
     final b = _altAt(track, samples[span.$2].point);
     if (a != null && b != null && b - a >= 5) {

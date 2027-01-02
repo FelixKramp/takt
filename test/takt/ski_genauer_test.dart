@@ -87,6 +87,50 @@ void main() {
     expect(a.maxSpeedMps, isNull);
   });
 
+  test('A1: GPS-Zittern bei 20 km/h bläst das Höchsttempo nicht über den '
+      'Schnitt auf', () {
+    // M1: Echtes Doppler-Tempo 20 km/h, aber ±8 m seitliches Zittern je Sekunde.
+    final pts = <RoutePoint>[];
+    const t0 = 1798790400000;
+    const v = 20.0 / 3.6;
+    const cosLat = 0.678; // cos(47.3°)
+    for (var i = 0; i < 90; i++) {
+      final side = (i.isEven ? 8.0 : -8.0) / (metersPerDegree * cosLat);
+      pts.add(RoutePoint(
+        seq: i,
+        tsMs: t0 + i * 1000,
+        lat: 47.3 - (i * v) / metersPerDegree,
+        lng: 13.4 + side,
+        alt: 2000 - i * 1.2,
+        accuracy: 6,
+        speed: v,
+      ));
+    }
+    final a = analyzeSkiSession(points: pts)!;
+    expect(a.runs, hasLength(1));
+    expect(_kmh(a.runs.single.maxSpeedMps), lessThan(26));
+    expect(_kmh(a.maxSpeedMps), lessThan(26));
+  });
+
+  test('A1: ohne 2-s-Tempo kein erfundenes Höchsttempo aus dem Schnitt', () {
+    // M1: Spärliche Punkte (16 s Abstand) ohne Plattform-Tempo → kein Peak.
+    final pts = [
+      for (var i = 0; i < 12; i++)
+        RoutePoint(
+          seq: i,
+          tsMs: 1798790400000 + i * 16000,
+          lat: 47.3 - (i * 160.0) / metersPerDegree,
+          lng: 13.4,
+          alt: 2000 - i * 30.0,
+          accuracy: 5,
+        ),
+    ];
+    final a = analyzeSkiSession(points: pts)!;
+    expect(a.runs, hasLength(1));
+    expect(a.runs.single.maxSpeedMps, isNull);
+    expect(a.maxSpeedMps, isNull);
+  });
+
   test('A2: bei 45 % Gefälle sind Tempo und Länge rund 10 % höher', () {
     final day = Day()..ride(List.filled(120, 36.0), grade: .45);
     final a = analyzeSkiSession(points: day.pts)!;
@@ -329,6 +373,43 @@ void main() {
           speed: 120 / 3.6);
       final c = drive(day.pts);
       expect(_kmh(c.listenable.value.maxSpeedMps), lessThan(56));
+      c.dispose();
+    });
+
+    test('A1: Live-Höchsttempo überbrückt zwei 1-s-Sprünge über eine Pause '
+        'nicht', () {
+      // M2: Langsame Abfahrt, 1 s Spike 110 km/h, 3 s Stillstand (Phase pause),
+      // 1 s Spike 110 km/h nach 4 s (< 15 s Fenster) → darf sich nicht verbinden.
+      final day = Day();
+      // Langsame Fahrt (1 m/s Position, 4,5 m/s Doppler, leicht bergab → downhill)
+      for (var i = 0; i < 8; i++) {
+        day
+          ..ts += 1000
+          ..lat -= 1.0 / metersPerDegree
+          ..alt -= 0.4
+          ..add(4.5);
+      }
+      // 1 s Doppler-Sprung auf 110 km/h (Phase downhill)
+      day
+        ..ts += 1000
+        ..lat -= 1.0 / metersPerDegree
+        ..alt -= 0.4
+        ..add(110 / 3.6);
+      // 3 s Stillstand: dist/dt < 1.2 und speed = 0 → sofort Phase pause
+      for (var i = 0; i < 3; i++) {
+        day
+          ..ts += 1000
+          ..add(0);
+      }
+      // Zweiter 1-s-Doppler-Sprung (Phase wieder downhill dank speed = 110 km/h)
+      day
+        ..ts += 1000
+        ..lat -= 1.0 / metersPerDegree
+        ..alt -= 0.4
+        ..add(110 / 3.6);
+      day.ride(List.filled(5, 18.0), grade: .15);
+      final c = drive(day.pts);
+      expect(_kmh(c.listenable.value.maxSpeedMps), lessThan(30));
       c.dispose();
     });
   });

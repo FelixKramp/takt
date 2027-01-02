@@ -24,12 +24,29 @@ class SkiStation {
       {'lat': at.lat, 'lng': at.lng, 'r': radiusM, 'name': resort};
 }
 
+Iterable<GeoPt> _liftBottoms(ResortLift l) {
+  if (l.lines.isEmpty) return const [];
+  if (l.lines.length == 1) return [l.lines.first.first];
+  // Ein Teilstück ist keine Talstation, wenn ein anderes direkt dort endet
+  // (Mittelstation einer mehrteiligen Bahn).
+  final starts = [
+    for (var i = 0; i < l.lines.length; i++)
+      if (![
+        for (var j = 0; j < l.lines.length; j++)
+          if (j != i) l.lines[j].last,
+      ].any((end) => geoDist(end, l.lines[i].first) <= 150))
+        l.lines[i].first,
+  ];
+  return starts.isEmpty ? [l.lines.first.first] : starts;
+}
+
 List<SkiStation> skiStations(Iterable<SkiResort> resorts,
     {int max = kMaxStations}) {
   // Lifte sind auf der Karte bergauf gezeichnet.
   final bottoms = [
     for (final r in resorts)
-      for (final l in r.lifts) (at: l.lines.first.first, resort: r.name),
+      for (final l in r.lifts)
+        for (final at in _liftBottoms(l)) (at: at, resort: r.name),
   ];
   // Nahe Stationen zusammenfassen, und zwar so grob, bis alle hineinpassen.
   for (var join = 200.0;; join *= 1.4) {

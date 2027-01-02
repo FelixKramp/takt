@@ -318,12 +318,19 @@ class TaktSkiLiveBody extends StatelessWidget {
                         size: Size.infinite,
                         painter: SkiRoutePainter(
                           pts: [for (final rp in s.liveRoute) Offset(rp.dx, rp.dy)],
+                          gaps: () {
+                            var g = 0;
+                            return [
+                              for (final rp in s.liveRoute) g += rp.gap ? 1 : 0,
+                            ];
+                          }(),
                           profile: [
                             for (var i = 0; i < s.liveRoute.length; i++)
                               SkiProfilePoint(
                                 tsMs: i * 1000,
                                 speedMps: s.liveRoute[i].speedMps,
                                 kind: s.liveRoute[i].kind,
+                                gap: s.liveRoute[i].gap,
                               ),
                           ],
                           maxSpeedMps: s.maxSpeedMps ?? 20.0,

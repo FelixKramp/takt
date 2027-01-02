@@ -259,7 +259,9 @@ void main() {
         ),
     ])!;
     final t = RunTrack.of(day, day.runs.single);
-    expect(t.run.maxSpeedMps, closeTo(_onSlope(14, 15), .1));
+    // Feature 25 (M1): Höchsttempo folgt der gehaltenen Messung, nicht dem
+    // Weg-Schnitt — schnellste Stelle und Run-Top-Speed stimmen überein.
+    expect(t.run.maxSpeedMps, closeTo(_onSlope(13.8, 15), .05));
     expect(t.fastest, isNotNull);
     expect(t.speedMps[t.fastest!], closeTo(_onSlope(13.8, 15), .05));
   });

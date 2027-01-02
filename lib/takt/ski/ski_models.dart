@@ -551,7 +551,11 @@ class LiveSkiRoutePoint {
   final SkiSegmentKind kind;
   final double? speedMps;
 
-  const LiveSkiRoutePoint(this.dx, this.dy, this.kind, this.speedMps);
+  /// Feature 25 (Randfall): GPS-Lücke vor diesem Punkt — Linie hier offen lassen.
+  final bool gap;
+
+  const LiveSkiRoutePoint(this.dx, this.dy, this.kind, this.speedMps,
+      {this.gap = false});
 }
 
 /// Echtzeit-Schnappschuss für das Live-Ski-Cockpit.

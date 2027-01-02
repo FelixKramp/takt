@@ -71,7 +71,12 @@ class _SkiDayNotesState extends State<SkiDayNotes> {
   }
 
   Future<void> _edit() async {
-    if (await widget.open(context, widget.sessionId)) widget.onEdited?.call();
+    if (widget.open == openSkiTimeline) {
+      await openSkiTimeline(context, widget.sessionId,
+          onChanged: widget.onEdited);
+    } else if (await widget.open(context, widget.sessionId)) {
+      widget.onEdited?.call();
+    }
   }
 
   @override

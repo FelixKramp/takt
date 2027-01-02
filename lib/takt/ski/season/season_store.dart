@@ -17,7 +17,7 @@ import '../ski_models.dart';
 const _kStats = 'takt_ski_day_stats';
 
 /// Erhöhen, sobald die Auswertung andere Zahlen liefert.
-const int kSkiStatsVersion = 1;
+const int kSkiStatsVersion = 2;
 
 class SkiDayStats {
   const SkiDayStats({
@@ -73,7 +73,9 @@ class SkiDay {
 /// Summe über mehrere Skitage. Zwei Aufnahmen am selben Datum sind ein Skitag.
 class SkiTotals {
   SkiTotals.of(Iterable<SkiDay> all) {
-    final dates = <(int, int, int)>{}, known = <(int, int, int)>{};
+    final dates = <(int, int, int)>{},
+        known = <(int, int, int)>{},
+        vert = <(int, int, int)>{};
     for (final d in all) {
       final t = DateTime.fromMillisecondsSinceEpoch(d.startMs);
       final date = (t.year, t.month, t.day);
@@ -84,7 +86,10 @@ class SkiTotals {
       runs += s.runs;
       lifts += s.lifts;
       downhillM += s.downhillM;
-      if (s.dropM != null) dropM = (dropM ?? 0) + s.dropM!;
+      if (s.dropM != null) {
+        dropM = (dropM ?? 0) + s.dropM!;
+        vert.add(date);
+      }
       if (s.topMps != null && s.topMps! > (topMps ?? 0)) {
         topMps = s.topMps;
         topDay = d;
@@ -92,12 +97,13 @@ class SkiTotals {
     }
     days = dates.length;
     timed = known.length;
+    vertDays = vert.length;
   }
 
   int days = 0, runs = 0, lifts = 0;
 
-  /// Tage mit Zahlen. Nur über die wird gemittelt.
-  int timed = 0;
+  /// Tage mit Zahlen (bzw. mit Höhe). Nur über die wird gemittelt.
+  int timed = 0, vertDays = 0;
   double downhillM = 0;
   double? dropM, topMps;
   SkiDay? topDay;
@@ -123,14 +129,16 @@ abstract final class SeasonStore {
     final days = <SkiDay>[];
     for (final r in await db.rawQuery(
         'SELECT s.id, s.start_ts, s.end_ts, s.type, s.source, '
-        'd.payload_json AS stats FROM sessions s '
+        'd.payload_json AS stats, e.payload_json AS edits FROM sessions s '
         'LEFT JOIN $_kStats d ON d.session_id = s.id '
+        'LEFT JOIN takt_ski_edits e ON e.session_id = s.id '
         "WHERE s.status = 'done' AND s.start_ts IS NOT NULL "
         'AND s.end_ts IS NOT NULL ORDER BY s.start_ts DESC')) {
       if (!isSkiSport(r['type'] as String?)) continue;
       final from = (r['start_ts'] as num).toInt() * 1000;
       final to = (r['end_ts'] as num).toInt() * 1000;
-      final known = _decode(r['stats'] as String?, from, to);
+      final known =
+          _decode(r['stats'] as String?, from, to, r['edits'] as String?);
       days.add(SkiDay(
         sessionId: r['id'] as String,
         startMs: from,
@@ -176,7 +184,7 @@ abstract final class SeasonStore {
         _kStats,
         {
           'session_id': d.sessionId,
-          'payload_json': _encode(stats, d.startMs, d.endMs),
+          'payload_json': _encode(stats, d.startMs, d.endMs, raw.edits),
           'updated_ts': DateTime.now().millisecondsSinceEpoch,
         },
         conflictAlgorithm: ConflictAlgorithm.replace,
@@ -185,10 +193,12 @@ abstract final class SeasonStore {
     return stats;
   }
 
-  static String _encode(SkiDayStats s, int from, int to) => jsonEncode({
+  static String _encode(SkiDayStats s, int from, int to, String? edits) =>
+      jsonEncode({
         'v': kSkiStatsVersion,
         'from': from,
         'to': to,
+        'edits': edits,
         'runs': s.runs,
         'lifts': s.lifts,
         'km': s.downhillM,
@@ -196,12 +206,16 @@ abstract final class SeasonStore {
         'top': s.topMps,
       });
 
-  /// Gilt nur für dieselbe Auswertung und dasselbe Zeitfenster.
-  static SkiDayStats? _decode(String? raw, int from, int to) {
+  /// Gilt nur für dieselbe Auswertung, dasselbe Zeitfenster und dieselben
+  /// Korrekturen (M6: überlebt auch Backup-Restore).
+  static SkiDayStats? _decode(String? raw, int from, int to, String? edits) {
     if (raw == null) return null;
     try {
       final m = jsonDecode(raw) as Map;
-      if (m['v'] != kSkiStatsVersion || m['from'] != from || m['to'] != to) {
+      if (m['v'] != kSkiStatsVersion ||
+          m['from'] != from ||
+          m['to'] != to ||
+          m['edits'] != edits) {
         return null;
       }
       return SkiDayStats(

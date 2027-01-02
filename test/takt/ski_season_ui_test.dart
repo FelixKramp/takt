@@ -290,6 +290,24 @@ void main() {
       expect(b.calls, ['weg']);
       expect(find.byType(SnackBar), findsNothing);
     });
+
+    testWidgets('A6: Import-Meldung verschwindet von selbst und blockiert '
+        'keine Folgemeldung', (t) async {
+      // K3: SnackBar mit „Ansehen" darf nicht dauerhaft kleben bleiben.
+      _size(t, const Size(390, 1700));
+      final b = _Importer([
+        GpxImported('gpx:1', _gpxDay()),
+        GpxKnown('gpx:1', _gpxDay().startMs),
+      ]);
+      await show(t, _days, importer: b);
+      await tap(t);
+      expect(find.textContaining('übernommen'), findsOneWidget);
+      await tap(t);
+      expect(find.textContaining('schon da'), findsOneWidget);
+      await t.pump(const Duration(seconds: 6));
+      await t.pumpAndSettle();
+      expect(find.byType(SnackBar), findsNothing);
+    });
   });
 
   for (final (mode, stripe) in [
